@@ -30,3 +30,13 @@ services:
         sync: false
       - key: TELEGRAM_CHAT_ID
         sync: false
+      # E-mail codes for registration / password reset (Brevo, free 300 e-mails/day)
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: MAIL_FROM_NAME
+        value: Nomad Way
+      # "Sign in with Google" (OAuth client ID, type Web application)
+      - key: GOOGLE_CLIENT_ID
+        sync: false

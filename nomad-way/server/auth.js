@@ -21,8 +21,10 @@ function verifyPassword(password, stored) {
 
 function b64url(buf) { return Buffer.from(buf).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_'); }
 
-function signToken(username) {
-  const payload = b64url(JSON.stringify({ sub: username, exp: Date.now() + TOKEN_TTL_MS }));
+// role: 'admin' (admin panel) or 'user' (site visitor account). Admin tokens never open user routes and vice versa.
+function signToken(sub, role, ttlMs) {
+  const now = Date.now();
+  const payload = b64url(JSON.stringify({ sub: String(sub), role: role || 'admin', iat: now, exp: now + (ttlMs || TOKEN_TTL_MS) }));
   const sig = b64url(crypto.createHmac('sha256', SECRET).update(payload).digest());
   return payload + '.' + sig;
 }
@@ -43,9 +45,19 @@ function requireAdmin(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   const data = verifyToken(token);
-  if (!data) return res.status(401).json({ error: 'Unauthorized' });
+  if (!data || (data.role && data.role !== 'admin')) return res.status(401).json({ error: 'Unauthorized' });
   req.admin = data.sub;
   next();
 }
 
-module.exports = { hashPassword, verifyPassword, signToken, verifyToken, requireAdmin };
+function bearer(req) {
+  const header = req.headers.authorization || '';
+  return header.startsWith('Bearer ') ? header.slice(7) : null;
+}
+
+// Keyed hash for one-time e-mail codes (so a leaked database does not reveal valid codes).
+function hashCode(email, purpose, code) {
+  return crypto.createHmac('sha256', SECRET).update(email + '|' + purpose + '|' + code).digest('hex');
+}
+
+module.exports = { hashPassword, verifyPassword, signToken, verifyToken, requireAdmin, bearer, hashCode };

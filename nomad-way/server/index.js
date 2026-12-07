@@ -26,6 +26,8 @@ require('./docs/swagger')(app);
 
 app.use('/api', require('./routes/public'));
 app.use('/api/admin', require('./routes/admin'));
+app.use('/api/auth', require('./routes/auth'));
+app.use('/api/me', require('./routes/me'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: '1h' }));

@@ -21,7 +21,7 @@
     return fetch(url, opts).then(function (res) {
       if (timer) clearTimeout(timer);
       return res.json().catch(function () { return {}; }).then(function (body) {
-        if (!res.ok) { var err = new Error(body.error || ('HTTP ' + res.status)); err.status = res.status; throw err; }
+        if (!res.ok) { var err = new Error(body.error || ('HTTP ' + res.status)); err.status = res.status; err.code = body.code; err.data = body; throw err; }
         return body;
       });
     });
@@ -152,6 +152,54 @@
       resetDemo: function () {
         LS.del('nw_local_destinations'); LS.del('nw_local_routes'); LS.del('nw_local_messages');
       }
+    },
+
+    // ----- site user accounts (server mode only) -----
+    user: {
+      token: LS.get('nw_user_token', null),
+      info: LS.get('nw_user', null),
+      _config: null,
+      available: function () { return API.mode === 'server'; },
+      isLoggedIn: function () { return API.mode === 'server' && !!API.user.token; },
+      _h: function () { return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + API.user.token }; },
+      _post: function (url, body) { return fetchJSON(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); },
+      _req: function (method, url, body) {
+        return fetchJSON(url, { method: method, headers: API.user._h(), body: body === undefined ? undefined : JSON.stringify(body) });
+      },
+      // Stores { token, user } returned by verify / login / reset / google
+      setSession: function (r) {
+        API.user.token = r.token; API.user.info = r.user;
+        LS.set('nw_user_token', r.token); LS.set('nw_user', r.user);
+        return r;
+      },
+      logout: function () { API.user.token = null; API.user.info = null; LS.del('nw_user_token'); LS.del('nw_user'); },
+      config: function () {
+        if (API.user._config) return Promise.resolve(API.user._config);
+        return fetchJSON('/api/auth/config').then(function (c) { API.user._config = c; return c; });
+      },
+      register: function (name, email, password, lang) { return API.user._post('/api/auth/register', { name: name, email: email, password: password, lang: lang }); },
+      verify: function (email, code) { return API.user._post('/api/auth/verify', { email: email, code: code }).then(API.user.setSession); },
+      resend: function (email, lang) { return API.user._post('/api/auth/resend', { email: email, lang: lang }); },
+      login: function (email, password) { return API.user._post('/api/auth/login', { email: email, password: password }).then(API.user.setSession); },
+      forgot: function (email, lang) { return API.user._post('/api/auth/forgot', { email: email, lang: lang }); },
+      reset: function (email, code, password) { return API.user._post('/api/auth/reset', { email: email, code: code, password: password }).then(API.user.setSession); },
+      google: function (credential) { return API.user._post('/api/auth/google', { credential: credential }).then(API.user.setSession); },
+      me: function () {
+        return API.user._req('GET', '/api/me').then(function (u) { API.user.info = u; LS.set('nw_user', u); return u; });
+      },
+      updateName: function (name) {
+        return API.user._req('PATCH', '/api/me', { name: name }).then(function (u) { API.user.info = u; LS.set('nw_user', u); return u; });
+      },
+      changePassword: function (current, next) {
+        return API.user._req('POST', '/api/me/password', { currentPassword: current, newPassword: next }).then(API.user.setSession);
+      },
+      favorites: function () { return API.user._req('GET', '/api/me/favorites'); },
+      setFavorites: function (slugs) { return API.user._req('PUT', '/api/me/favorites', slugs); },
+      addFavorite: function (slug) { return API.user._req('POST', '/api/me/favorites/' + encodeURIComponent(slug)); },
+      removeFavorite: function (slug) { return API.user._req('DELETE', '/api/me/favorites/' + encodeURIComponent(slug)); },
+      trips: function () { return API.user._req('GET', '/api/me/trips'); },
+      addTrip: function (plan) { return API.user._req('POST', '/api/me/trips', { plan: plan }); },
+      deleteTrip: function (id) { return API.user._req('DELETE', '/api/me/trips/' + encodeURIComponent(id)); }
     },
 
     // ----- browser storage for visitors -----

@@ -17,6 +17,17 @@ const err = (description, example) => ({
   content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' }, example: { error: example } } }
 });
 
+// Error with a machine-readable `code` (used by the account endpoints)
+const errc = (description, message, code, extra) => ({
+  description,
+  content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' }, example: Object.assign({ error: message, code }, extra || {}) } }
+});
+const userAuth = [{ userAuth: [] }];
+const sessionOk = description => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/Session' } } } });
+const rateLimited = errc('Too many requests from this IP (limits per 15 minutes).', 'Too many requests, try again later', 'RATE_LIMITED');
+const userUnauthorized = err('Missing, invalid or expired user token, or the password was changed after the token was issued. Log in again.', 'Unauthorized');
+const json = (schemaRef, example) => ({ required: true, content: { 'application/json': Object.assign({ schema: typeof schemaRef === 'string' ? { $ref: schemaRef } : schemaRef }, example !== undefined ? { example } : {}) } });
+
 const responses = {
   BadRequest: err('Validation failed. `error` lists the invalid fields.', 'Invalid fields: name, region'),
   Unauthorized: err('Missing, invalid or expired admin token. Log in via `POST /api/admin/login` and click **Authorize**.', 'Unauthorized'),
@@ -89,6 +100,20 @@ module.exports = {
       '3. Click **Authorize** (top right), paste the token (without the word `Bearer`) and confirm.',
       '4. Admin requests now send `Authorization: Bearer <token>`. Tokens are valid for **8 hours**.',
       '',
+      '### User accounts 👤',
+      'Visitors can register with e-mail + password (confirmed by a **6-digit code** sent by e-mail) or sign in with **Google**.',
+      '',
+      '**Registration flow:** `POST /api/auth/register` → user gets an e-mail with a code → `POST /api/auth/verify` → `{ token, user }`.',
+      '**Login:** `POST /api/auth/login` → `{ token, user }`. If the e-mail is not confirmed yet the answer is `403` with `code: EMAIL_NOT_VERIFIED` — call `POST /api/auth/resend` and show the code screen.',
+      '**Forgot password:** `POST /api/auth/forgot` → code by e-mail → `POST /api/auth/reset` with the code and a new password → `{ token, user }`.',
+      '**Google:** show the Google button with `googleClientId` from `GET /api/auth/config`, then send the received `credential` to `POST /api/auth/google`.',
+      '',
+      'Then send `Authorization: Bearer <user token>` to the `/api/me/...` endpoints (in Swagger: **Authorize → userAuth**). User tokens are valid for **30 days**; they stop working when the password is changed or reset.',
+      'Admin and user tokens are separate: one never opens the other\'s endpoints.',
+      '',
+      '**Codes:** valid 15 minutes, max 5 wrong attempts (then the code is burned), a new code can be requested once per 60 seconds.',
+      'Account errors include a machine-readable `code` (e.g. `INVALID_CODE`, `EMAIL_TAKEN`) — use it to choose the message in the UI instead of parsing `error`.',
+      '',
       'Login is rate-limited: after 10 failed attempts from one IP within 15 minutes it returns `429`.'
     ].join('\n')
   },
@@ -98,6 +123,8 @@ module.exports = {
     { name: 'Destinations', description: 'Places to visit in Kyrgyzstan (public, read-only)' },
     { name: 'Trip Planner', description: 'Route templates and itinerary generation' },
     { name: 'Contact', description: 'Feedback form' },
+    { name: 'Auth', description: 'User registration with e-mail code, login, password reset, Google sign-in' },
+    { name: 'Account', description: 'The logged-in user\'s profile, favorites and saved trips (requires user token)' },
     { name: 'Admin', description: 'Authentication and content management (requires Bearer token)' }
   ],
   paths: {
@@ -336,6 +363,277 @@ module.exports = {
       }
     },
 
+    '/api/auth/config': {
+      get: {
+        tags: ['Auth'],
+        summary: 'Sign-in settings for the frontend',
+        description: '`googleClientId` — pass it to the Google button (null = Google sign-in is off, hide the button). ' +
+          '`emailDelivery` — false means the server has no e-mail service configured and codes are only printed to the server log (development).',
+        operationId: 'authConfig',
+        responses: { 200: { description: 'Settings.', content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthConfig' } } } } }
+      }
+    },
+    '/api/auth/register': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Register with e-mail and password → code by e-mail',
+        description: 'Creates an **unconfirmed** account and e-mails a 6-digit code. Next step: `POST /api/auth/verify`.\n\n' +
+          'If the e-mail is registered but not confirmed, the name and password are replaced and a new code is sent. ' +
+          'E-mail is case-insensitive (stored lowercase). `lang` chooses the e-mail language.',
+        operationId: 'register',
+        requestBody: json('#/components/schemas/RegisterRequest', { name: 'Aigerim', email: 'aigerim@example.com', password: 'mountains2026', lang: 'ru' }),
+        responses: {
+          201: { description: 'Account created, code sent.', content: { 'application/json': { schema: { $ref: '#/components/schemas/CodeSent' } } } },
+          400: errc('Invalid fields.', 'Invalid fields: password (8–128 characters)', 'VALIDATION'),
+          409: errc('A confirmed account with this e-mail already exists.', 'This e-mail is already registered. Log in or reset the password.', 'EMAIL_TAKEN'),
+          429: errc('A code was sent to this e-mail less than 60 s ago (`retryAfter` = seconds to wait), or `RATE_LIMITED`.', 'Please wait before requesting a new code', 'COOLDOWN', { retryAfter: 42 }),
+          502: errc('The e-mail service failed. Nothing was sent, try again.', 'Could not send the e-mail, try again later', 'MAIL_FAILED'),
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/auth/verify': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Confirm e-mail with the code → token',
+        description: 'On success the account becomes confirmed and the user is logged in.',
+        operationId: 'verifyEmail',
+        requestBody: json('#/components/schemas/CodeRequest', { email: 'aigerim@example.com', code: '483920' }),
+        responses: {
+          200: sessionOk('E-mail confirmed, logged in.'),
+          400: errc('`INVALID_CODE` (with `attemptsLeft`), `CODE_EXPIRED` (no code / expired / burned — request a new one) or `VALIDATION`.', 'Wrong code', 'INVALID_CODE', { attemptsLeft: 3 }),
+          409: errc('E-mail is already confirmed — just log in.', 'E-mail is already confirmed, just log in', 'ALREADY_VERIFIED'),
+          429: errc('5 wrong attempts — the code is burned (`TOO_MANY_ATTEMPTS`), or `RATE_LIMITED`.', 'Too many wrong attempts, request a new code', 'TOO_MANY_ATTEMPTS'),
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/auth/resend': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Send the confirmation code again',
+        description: 'Always answers `200 { ok: true }` for a valid e-mail (even if there is no such unconfirmed account), so it cannot be used to check which e-mails are registered.',
+        operationId: 'resendCode',
+        requestBody: json('#/components/schemas/EmailRequest', { email: 'aigerim@example.com', lang: 'ru' }),
+        responses: {
+          200: { description: 'Done.', content: { 'application/json': { schema: { $ref: '#/components/schemas/Ok' }, example: { ok: true } } } },
+          400: errc('Invalid e-mail.', 'Invalid fields: email', 'VALIDATION'),
+          429: errc('Less than 60 s since the last code (`retryAfter`), or `RATE_LIMITED`.', 'Please wait before requesting a new code', 'COOLDOWN', { retryAfter: 37 }),
+          502: errc('The e-mail service failed.', 'Could not send the e-mail, try again later', 'MAIL_FAILED'),
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/auth/login': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Log in with e-mail and password → token',
+        operationId: 'login',
+        requestBody: json('#/components/schemas/LoginUserRequest', { email: 'aigerim@example.com', password: 'mountains2026' }),
+        responses: {
+          200: sessionOk('Logged in.'),
+          401: errc('`INVALID_CREDENTIALS`, or `USE_GOOGLE` — the account was created with Google and has no password yet.', 'Wrong e-mail or password', 'INVALID_CREDENTIALS'),
+          403: errc('Password is right but the e-mail is not confirmed. Call `/api/auth/resend` and show the code screen.', 'E-mail is not confirmed yet', 'EMAIL_NOT_VERIFIED'),
+          429: rateLimited,
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/auth/forgot': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Forgot password → reset code by e-mail',
+        description: 'Always answers `200` for a valid e-mail, whether or not an account exists. Next step: `POST /api/auth/reset`.',
+        operationId: 'forgotPassword',
+        requestBody: json('#/components/schemas/EmailRequest', { email: 'aigerim@example.com', lang: 'ru' }),
+        responses: {
+          200: { description: 'Done.', content: { 'application/json': { schema: { $ref: '#/components/schemas/CodeSent' }, example: { ok: true, expiresInMinutes: 15 } } } },
+          400: errc('Invalid e-mail.', 'Invalid fields: email', 'VALIDATION'),
+          429: errc('Less than 60 s since the last code (`retryAfter`), or `RATE_LIMITED`.', 'Please wait before requesting a new code', 'COOLDOWN', { retryAfter: 51 }),
+          502: errc('The e-mail service failed.', 'Could not send the e-mail, try again later', 'MAIL_FAILED'),
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/auth/reset': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Set a new password with the reset code → token',
+        description: 'Also confirms the e-mail. All previously issued tokens of this user stop working.',
+        operationId: 'resetPassword',
+        requestBody: json('#/components/schemas/ResetRequest', { email: 'aigerim@example.com', code: '193847', password: 'newPassword2026' }),
+        responses: {
+          200: sessionOk('Password changed, logged in.'),
+          400: errc('`INVALID_CODE` (with `attemptsLeft`), `CODE_EXPIRED` or `VALIDATION`.', 'Wrong code', 'INVALID_CODE', { attemptsLeft: 4 }),
+          429: errc('5 wrong attempts (`TOO_MANY_ATTEMPTS`) or `RATE_LIMITED`.', 'Too many wrong attempts, request a new code', 'TOO_MANY_ATTEMPTS'),
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/auth/google': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Sign in with Google → token',
+        description: 'Send the `credential` (ID token) that the Google Identity Services button returns. ' +
+          'Creates an account on first sign-in (confirmed, without a password). If an account with the same e-mail exists, Google is linked to it.\n\n' +
+          '_Cannot be tried here without a real Google credential — use the button on the website._',
+        operationId: 'googleSignIn',
+        requestBody: json('#/components/schemas/GoogleRequest', { credential: 'eyJhbGciOiJSUzI1NiIsImtpZCI6…' }),
+        responses: {
+          200: sessionOk('Logged in.'),
+          401: errc('The credential is invalid, expired, or issued for another app.', 'Invalid Google credential', 'INVALID_GOOGLE_TOKEN'),
+          429: rateLimited,
+          503: errc('`GOOGLE_CLIENT_ID` is not set on the server.', 'Google sign-in is not configured', 'GOOGLE_DISABLED'),
+          500: responses.ServerError
+        }
+      }
+    },
+
+    '/api/me': {
+      get: {
+        tags: ['Account'],
+        summary: 'Current user',
+        operationId: 'getMe',
+        security: userAuth,
+        responses: {
+          200: { description: 'The user.', content: { 'application/json': { schema: { $ref: '#/components/schemas/User' } } } },
+          401: userUnauthorized,
+          500: responses.ServerError
+        }
+      },
+      patch: {
+        tags: ['Account'],
+        summary: 'Change name',
+        operationId: 'updateMe',
+        security: userAuth,
+        requestBody: json({ type: 'object', required: ['name'], properties: { name: { type: 'string', maxLength: 60 } } }, { name: 'Aigerim K.' }),
+        responses: {
+          200: { description: 'Updated user.', content: { 'application/json': { schema: { $ref: '#/components/schemas/User' } } } },
+          400: errc('Empty name.', 'Invalid fields: name', 'VALIDATION'),
+          401: userUnauthorized,
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/me/password': {
+      post: {
+        tags: ['Account'],
+        summary: 'Change (or set) password → new token',
+        description: '`currentPassword` is required only if the account has a password (`user.hasPassword`). Google-only accounts can set a first password without it.\n\n' +
+          'All other sessions are logged out; **replace the stored token with the one from the response**.',
+        operationId: 'changePassword',
+        security: userAuth,
+        requestBody: json('#/components/schemas/ChangePasswordRequest', { currentPassword: 'mountains2026', newPassword: 'newPassword2026' }),
+        responses: {
+          200: sessionOk('Password changed. New token.'),
+          400: errc('`WRONG_PASSWORD` (current password) or `VALIDATION` (new password 8–128 characters).', 'Current password is wrong', 'WRONG_PASSWORD'),
+          401: userUnauthorized,
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/me/favorites': {
+      get: {
+        tags: ['Account'],
+        summary: 'Favorite destinations (slugs)',
+        operationId: 'listFavorites',
+        security: userAuth,
+        responses: {
+          200: { description: 'Array of destination slugs, oldest first.', content: { 'application/json': { schema: { $ref: '#/components/schemas/SlugList' } } } },
+          401: userUnauthorized,
+          500: responses.ServerError
+        }
+      },
+      put: {
+        tags: ['Account'],
+        summary: 'Replace all favorites',
+        description: 'Used after login to merge favorites saved in the browser before login: `GET`, add local slugs, `PUT` the result. ' +
+          'Unknown slugs and duplicates are dropped silently. Max 200. Send `[]` to clear.',
+        operationId: 'replaceFavorites',
+        security: userAuth,
+        requestBody: json('#/components/schemas/SlugList', ['issyk-kul', 'song-kul']),
+        responses: {
+          200: { description: 'Saved list.', content: { 'application/json': { schema: { $ref: '#/components/schemas/SlugList' } } } },
+          400: errc('Body is not an array.', 'Body must be an array of slugs', 'VALIDATION'),
+          401: userUnauthorized,
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/me/favorites/{slug}': {
+      post: {
+        tags: ['Account'],
+        summary: 'Add to favorites',
+        description: 'Adding a slug that is already there is fine (no duplicate).',
+        operationId: 'addFavorite',
+        security: userAuth,
+        parameters: [slugParam],
+        responses: {
+          201: { description: 'Added. Returns the whole list.', content: { 'application/json': { schema: { $ref: '#/components/schemas/SlugList' } } } },
+          400: errc('Already 200 favorites.', 'Favorites limit reached (200)', 'LIMIT'),
+          401: userUnauthorized,
+          404: responses.NotFound,
+          500: responses.ServerError
+        }
+      },
+      delete: {
+        tags: ['Account'],
+        summary: 'Remove from favorites',
+        description: 'Idempotent: removing a slug that is not in the list also returns 200.',
+        operationId: 'removeFavorite',
+        security: userAuth,
+        parameters: [slugParam],
+        responses: {
+          200: { description: 'Removed. Returns the whole list.', content: { 'application/json': { schema: { $ref: '#/components/schemas/SlugList' } } } },
+          401: userUnauthorized,
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/me/trips': {
+      get: {
+        tags: ['Account'],
+        summary: 'Saved trips',
+        description: 'Newest first.',
+        operationId: 'listTrips',
+        security: userAuth,
+        responses: {
+          200: { description: 'Array of trips.', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Trip' } } } } },
+          401: userUnauthorized,
+          500: responses.ServerError
+        }
+      },
+      post: {
+        tags: ['Account'],
+        summary: 'Save a trip from the planner',
+        description: 'Send the exact object returned by `POST /api/planner` as `plan`. `title` is optional (defaults to the English template title). Max 50 trips per user, plan ≤ 100 KB.',
+        operationId: 'saveTrip',
+        security: userAuth,
+        requestBody: json('#/components/schemas/TripRequest'),
+        responses: {
+          201: { description: 'Saved.', content: { 'application/json': { schema: { $ref: '#/components/schemas/Trip' } } } },
+          400: errc('`plan` missing / not a planner result (`VALIDATION`) or 50 trips already (`LIMIT`).', 'Invalid fields: plan', 'VALIDATION'),
+          401: userUnauthorized,
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/me/trips/{id}': {
+      delete: {
+        tags: ['Account'],
+        summary: 'Delete a saved trip',
+        operationId: 'deleteTrip',
+        security: userAuth,
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' }, example: 1 }],
+        responses: {
+          200: { description: 'Deleted.', content: { 'application/json': { schema: { $ref: '#/components/schemas/Ok' }, example: { ok: true } } } },
+          401: userUnauthorized,
+          404: err('No such trip for this user.', 'Trip not found'),
+          500: responses.ServerError
+        }
+      }
+    },
+
     '/api/admin/messages': {
       get: {
         tags: ['Admin'],
@@ -357,7 +655,12 @@ module.exports = {
       bearerAuth: {
         type: 'http',
         scheme: 'bearer',
-        description: 'Token from `POST /api/admin/login`. Paste only the token, Swagger adds `Bearer ` itself.'
+        description: 'Admin token from `POST /api/admin/login`. Paste only the token, Swagger adds `Bearer ` itself.'
+      },
+      userAuth: {
+        type: 'http',
+        scheme: 'bearer',
+        description: 'User token from `/api/auth/verify`, `/login`, `/reset` or `/google`. Paste only the token.'
       }
     },
     responses,
@@ -365,7 +668,112 @@ module.exports = {
       Error: {
         type: 'object',
         required: ['error'],
-        properties: { error: { type: 'string', description: 'Human-readable error message.' } }
+        properties: {
+          error: { type: 'string', description: 'Human-readable error message (English).' },
+          code: {
+            type: 'string',
+            description: 'Machine-readable reason (account endpoints). Use it to pick the UI message.',
+            enum: ['VALIDATION', 'EMAIL_TAKEN', 'EMAIL_NOT_VERIFIED', 'ALREADY_VERIFIED', 'INVALID_CREDENTIALS', 'USE_GOOGLE', 'INVALID_CODE', 'CODE_EXPIRED',
+              'TOO_MANY_ATTEMPTS', 'COOLDOWN', 'MAIL_FAILED', 'RATE_LIMITED', 'WRONG_PASSWORD', 'INVALID_GOOGLE_TOKEN', 'GOOGLE_DISABLED', 'LIMIT']
+          },
+          retryAfter: { type: 'integer', description: 'Only with `COOLDOWN`: seconds until a new code can be requested.' },
+          attemptsLeft: { type: 'integer', description: 'Only with `INVALID_CODE`: wrong guesses left before the code is burned.' }
+        }
+      },
+      AuthConfig: {
+        type: 'object',
+        properties: {
+          googleClientId: { type: 'string', nullable: true, example: '1234567890-abc.apps.googleusercontent.com' },
+          emailDelivery: { type: 'boolean', example: true }
+        }
+      },
+      User: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer', example: 7 },
+          email: { type: 'string', format: 'email', example: 'aigerim@example.com' },
+          name: { type: 'string', example: 'Aigerim' },
+          verified: { type: 'boolean', example: true },
+          hasPassword: { type: 'boolean', description: 'false for accounts created with Google that have not set a password.', example: true },
+          google: { type: 'boolean', description: 'A Google account is linked.', example: false },
+          createdAt: { type: 'string', format: 'date-time' }
+        }
+      },
+      Session: {
+        type: 'object',
+        properties: {
+          token: { type: 'string', description: 'User token (30 days). Send as `Authorization: Bearer <token>`.', example: 'eyJzdWIiOiI3Iiwicm9sZSI6InVzZXIi…' },
+          user: { $ref: '#/components/schemas/User' }
+        }
+      },
+      CodeSent: {
+        type: 'object',
+        properties: { ok: { type: 'boolean', example: true }, email: { type: 'string', example: 'aigerim@example.com' }, expiresInMinutes: { type: 'integer', example: 15 } }
+      },
+      RegisterRequest: {
+        type: 'object',
+        required: ['name', 'email', 'password'],
+        properties: {
+          name: { type: 'string', maxLength: 60 },
+          email: { type: 'string', format: 'email', maxLength: 150 },
+          password: { type: 'string', format: 'password', minLength: 8, maxLength: 128 },
+          lang: { type: 'string', enum: ['en', 'ru'], default: 'en', description: 'Language of the e-mail.' }
+        }
+      },
+      EmailRequest: {
+        type: 'object',
+        required: ['email'],
+        properties: { email: { type: 'string', format: 'email' }, lang: { type: 'string', enum: ['en', 'ru'], default: 'en' } }
+      },
+      CodeRequest: {
+        type: 'object',
+        required: ['email', 'code'],
+        properties: { email: { type: 'string', format: 'email' }, code: { type: 'string', pattern: '^\\d{6}$', description: '6 digits from the e-mail.' } }
+      },
+      ResetRequest: {
+        type: 'object',
+        required: ['email', 'code', 'password'],
+        properties: {
+          email: { type: 'string', format: 'email' },
+          code: { type: 'string', pattern: '^\\d{6}$' },
+          password: { type: 'string', format: 'password', minLength: 8, maxLength: 128, description: 'New password.' }
+        }
+      },
+      LoginUserRequest: {
+        type: 'object',
+        required: ['email', 'password'],
+        properties: { email: { type: 'string', format: 'email' }, password: { type: 'string', format: 'password' } }
+      },
+      GoogleRequest: {
+        type: 'object',
+        required: ['credential'],
+        properties: { credential: { type: 'string', description: 'ID token (JWT) from Google Identity Services: `response.credential` in the button callback.' } }
+      },
+      ChangePasswordRequest: {
+        type: 'object',
+        required: ['newPassword'],
+        properties: {
+          currentPassword: { type: 'string', format: 'password', description: 'Required when `user.hasPassword` is true.' },
+          newPassword: { type: 'string', format: 'password', minLength: 8, maxLength: 128 }
+        }
+      },
+      SlugList: { type: 'array', items: { type: 'string' }, example: ['issyk-kul', 'song-kul'] },
+      TripRequest: {
+        type: 'object',
+        required: ['plan'],
+        properties: {
+          plan: { $ref: '#/components/schemas/PlannerResult' },
+          title: { type: 'string', maxLength: 200, description: 'Optional custom name.' }
+        }
+      },
+      Trip: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer', example: 12 },
+          title: { type: 'string', example: 'Classic Issyk-Kul Loop' },
+          plan: { $ref: '#/components/schemas/PlannerResult' },
+          created_at: { type: 'string', format: 'date-time' }
+        }
       },
       Ok: {
         type: 'object',

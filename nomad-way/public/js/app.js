@@ -1,6 +1,7 @@
 /*
  * Nomad Way — single-page application.
  * Hash routes: #/ #/explore #/destination/:slug #/map #/planner #/guide #/about #/favorites #/contact #/admin
+ *              #/login #/register #/verify #/forgot #/account (user accounts, server mode only)
  */
 (function () {
   'use strict';
@@ -64,7 +65,9 @@
     routes: null,
     favorites: API.store.get('nw_favorites', []),
     lastPlan: null,
-    maps: []
+    maps: [],
+    timers: [],
+    afterLogin: null
   };
 
   // ---------- Helpers ----------
@@ -147,11 +150,21 @@
     if (i === -1) { S.favorites.push(slug); toast(t('common.toastFav')); } else { S.favorites.splice(i, 1); toast(t('common.toastUnfav')); }
     API.store.set('nw_favorites', S.favorites);
     updateFavBadge();
+    if (API.user.isLoggedIn()) {
+      (isFav(slug) ? API.user.addFavorite(slug) : API.user.removeFavorite(slug))
+        .then(function (list) { setFavs(list); })
+        .catch(function (err) { userFail(err); if (API.user.isLoggedIn()) API.user.favorites().then(setFavs).catch(function () {}); });
+    }
     document.querySelectorAll('[data-fav="' + slug + '"]').forEach(function (b) {
       b.classList.toggle('on', isFav(slug));
       if (b.dataset.label) b.querySelector('span').textContent = isFav(slug) ? t('dest.saved') : t('dest.save');
     });
     if (parseHash().path === '/favorites') render();
+  }
+  function setFavs(list) {
+    S.favorites = (list || []).slice();
+    API.store.set('nw_favorites', S.favorites);
+    updateFavBadge();
   }
   function updateFavBadge() {
     var b = document.getElementById('favBadge');
@@ -236,9 +249,16 @@
       '<div class="header__actions">' +
       '<div class="lang-switch" role="group" aria-label="' + esc(t('common.language')) + '"><button data-lang="en" class="' + (S.lang === 'en' ? 'active' : '') + '">EN</button><button data-lang="ru" class="' + (S.lang === 'ru' ? 'active' : '') + '">RU</button></div>' +
       '<a class="fav-link" href="#/favorites" aria-label="' + esc(t('nav.favorites')) + '">' + I.heart + '<span class="badge" id="favBadge"></span></a>' +
+      userLink() +
       '<button class="burger" id="burger" aria-label="' + esc(t('nav.menu')) + '">' + I.menu + '</button>' +
       '</div></div>';
     updateFavBadge();
+  }
+  function userLink() {
+    if (!API.user.available()) return '';
+    var u = API.user.isLoggedIn() && API.user.info;
+    return '<a class="user-link" href="#/account" title="' + esc(u ? u.name : t('nav.login')) + '" aria-label="' + esc(u ? t('nav.account') : t('nav.login')) + '">' +
+      (u ? '<span class="avatar">' + esc((u.name || u.email || '?').charAt(0).toUpperCase()) + '</span>' : I.user) + '</a>';
   }
   function renderFooter() {
     document.getElementById('footer').innerHTML =
@@ -545,6 +565,10 @@
       schematicMap(mapEl, plan.stops.map(function (s) { return { slug: s.slug, lat: s.lat, lng: s.lng }; }), { route: true });
     }
     document.getElementById('saveRoute').onclick = function () {
+      if (API.user.isLoggedIn()) {
+        API.user.addTrip(plan).then(function () { toast(t('planner.routeSaved')); renderSaved(); }).catch(userFail);
+        return;
+      }
       var saved = API.store.get('nw_saved_routes', []);
       saved.unshift({ id: Date.now(), plan: plan });
       API.store.set('nw_saved_routes', saved.slice(0, 20));
@@ -568,7 +592,25 @@
   }
   function renderSaved() {
     var el = document.getElementById('savedRoutes'); if (!el) return;
-    var saved = API.store.get('nw_saved_routes', []);
+    if (API.user.isLoggedIn()) {
+      el.innerHTML = '<p style="color:var(--muted)">' + esc(t('common.loading')) + '</p>';
+      API.user.trips().then(function (list) {
+        drawSaved(el, list.map(function (x) { return { id: x.id, plan: x.plan }; }), function (id) {
+          return API.user.deleteTrip(id).then(renderSaved).catch(userFail);
+        });
+      }).catch(userFail);
+      return;
+    }
+    drawSaved(el, API.store.get('nw_saved_routes', []), function (id) {
+      API.store.set('nw_saved_routes', API.store.get('nw_saved_routes', []).filter(function (x) { return String(x.id) !== String(id); }));
+      renderSaved();
+    });
+    if (API.user.available()) el.insertAdjacentHTML('beforeend', syncHint());
+  }
+  function syncHint() {
+    return '<div class="alert alert--info" style="margin:6px 0 0">' + esc(t('account.syncHint')) + ' <a href="#/login">' + esc(t('nav.login')) + ' →</a></div>';
+  }
+  function drawSaved(el, saved, onDelete) {
     el.innerHTML = saved.length ? saved.map(function (s) {
       var p = s.plan;
       return '<div class="saved-route"><div><b>' + esc(loc(p.template.title)) + '</b><small>' + esc(t('planner.days', { n: p.totalDays })) + ' · ' + esc(t('seasons.' + p.input.season)) + ' · ' + esc(t('planner.styles.' + p.input.style)) + ' · ' + new Date(p.createdAt).toLocaleDateString(S.lang) + '</small></div>' +
@@ -578,7 +620,7 @@
       b.onclick = function () { var s = saved.filter(function (x) { return String(x.id) === b.dataset.openRoute; })[0]; if (s) renderPlan(s.plan); };
     });
     el.querySelectorAll('[data-del-route]').forEach(function (b) {
-      b.onclick = function () { API.store.set('nw_saved_routes', saved.filter(function (x) { return String(x.id) !== b.dataset.delRoute; })); renderSaved(); };
+      b.onclick = function () { b.disabled = true; onDelete(b.dataset.delRoute); };
     });
   }
   function bindPlanner() {
@@ -621,15 +663,16 @@
 
   function pageFavorites() {
     var list = S.favorites.map(bySlug).filter(Boolean);
-    return '<div class="page">' + pageHero(t('favorites.title'), t('favorites.text'), 'fav-hero', 'lake', 2) +
+    return '<div class="page">' + pageHero(t('favorites.title'), API.user.isLoggedIn() ? t('favorites.textAccount') : t('favorites.text'), 'fav-hero', 'lake', 2) +
       '<section class="section"><div class="container">' +
+      (API.user.available() && !API.user.isLoggedIn() ? syncHint().replace('margin:6px 0 0', 'margin:0 0 20px') : '') +
       (list.length ? '<div class="results-bar"><span>' + esc(t('explore.results', { n: list.length })) + '</span><button class="btn btn--ghost btn--sm" id="clearFav">' + esc(t('favorites.clear')) + '</button></div><div class="grid grid--cards">' + list.map(card).join('') + '</div>' :
         '<div class="empty">' + I.heart + '<p>' + esc(t('favorites.empty')) + '</p><a class="btn btn--primary" href="#/explore">' + esc(t('favorites.browse')) + '</a></div>') +
       '</div></section></div>';
   }
   function bindFavorites() {
     var c = document.getElementById('clearFav');
-    if (c) c.onclick = function () { askConfirm(t('favorites.confirmClear')).then(function (ok) { if (ok) { S.favorites = []; API.store.set('nw_favorites', []); updateFavBadge(); render(); } }); };
+    if (c) c.onclick = function () { askConfirm(t('favorites.confirmClear')).then(function (ok) { if (!ok) return; setFavs([]); render(); if (API.user.isLoggedIn()) API.user.setFavorites([]).catch(userFail); }); };
   }
 
   function pageContact() {
@@ -661,6 +704,327 @@
         .catch(function () { msg.innerHTML = '<div class="alert alert--err">' + esc(t('contact.error')) + '</div>'; })
         .then(function () { btn.disabled = false; btn.innerHTML = esc(t('contact.send')) + ' ' + I.arrowR; });
     });
+  }
+
+  // ---------- User accounts ----------
+  function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
+  function authError(err) {
+    var code = err && err.code, d = (err && err.data) || {};
+    if (code && get(S.dict, 'auth.errors.' + code) != null) {
+      return t('auth.errors.' + code, { n: d.attemptsLeft, s: d.retryAfter, details: String((err && err.message) || '').replace(/^Invalid fields: /, '') });
+    }
+    if (!err || !err.status) return t('auth.errors.generic');
+    return err.message || t('auth.errors.generic');
+  }
+  function showMsg(html, ok) {
+    var el = document.getElementById('authMsg');
+    if (el) el.innerHTML = html ? '<div class="alert alert--' + (ok ? 'ok' : 'err') + '">' + html + '</div>' : '';
+  }
+  // The session ended on the server (expired token, password changed on another device)
+  function sessionExpired() {
+    API.user.logout(); setFavs([]);
+    S.afterLogin = location.hash || null;
+    go('#/login');
+  }
+  function userFail(err) {
+    if (err && err.status === 401) { sessionExpired(); return; }
+    toast(authError(err));
+  }
+  function busy(form, on) { Array.prototype.forEach.call(form.querySelectorAll('button'), function (b) { b.disabled = on; }); }
+  // After any successful login: move favorites / routes saved in this browser into the account.
+  function onLoggedIn(r) {
+    var localFavs = API.store.get('nw_favorites', []), localTrips = API.store.get('nw_saved_routes', []);
+    return API.user.favorites().then(function (server) {
+      var merged = server.slice();
+      localFavs.forEach(function (s) { if (merged.indexOf(s) === -1) merged.push(s); });
+      return merged.length !== server.length ? API.user.setFavorites(merged) : server;
+    }).then(function (favs) {
+      setFavs(favs);
+      return localTrips.reduce(function (p, s) { return p.then(function () { return API.user.addTrip(s.plan).catch(function () {}); }); }, Promise.resolve());
+    }).then(function () { API.store.set('nw_saved_routes', []); })
+      .catch(function (e) { console.error(e); })
+      .then(function () {
+        toast(t('auth.welcome', { name: r.user.name }));
+        var to = S.afterLogin && !/^#\/(login|register|verify|forgot)/.test(S.afterLogin) ? S.afterLogin : '#/account';
+        S.afterLogin = null;
+        go(to);
+      });
+  }
+  function logoutUser() {
+    API.user.logout(); setFavs([]); API.store.set('nw_saved_routes', []);
+    if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
+    toast(t('auth.loggedOut'));
+    go('#/');
+  }
+
+  // "Sign in with Google" button (Google Identity Services); shown only when the server has GOOGLE_CLIENT_ID.
+  var gisPromise = null;
+  function loadGis() {
+    if (window.google && window.google.accounts && window.google.accounts.id) return Promise.resolve(window.google);
+    if (gisPromise) return gisPromise;
+    gisPromise = new Promise(function (resolve, reject) {
+      var sc = document.createElement('script');
+      sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true;
+      sc.onload = function () { resolve(window.google); };
+      sc.onerror = function () { gisPromise = null; reject(new Error('Google script failed to load')); };
+      document.head.appendChild(sc);
+    });
+    return gisPromise;
+  }
+  function googleBlock() {
+    return '<div class="auth-alt" id="authAlt" hidden><div class="auth-or"><span>' + esc(t('auth.or')) + '</span></div><div class="gbtn" id="gbtn"></div></div>';
+  }
+  function mountGoogle() {
+    var box = document.getElementById('authAlt'), el = document.getElementById('gbtn');
+    if (!box) return;
+    API.user.config().then(function (c) {
+      if (!c.googleClientId) return;
+      return loadGis().then(function (g) {
+        if (!document.body.contains(el)) return;
+        g.accounts.id.initialize({
+          client_id: c.googleClientId,
+          callback: function (resp) {
+            API.user.google(resp.credential).then(onLoggedIn).catch(function (err) { showMsg(esc(err.status === 401 ? t('auth.googleError') : authError(err))); });
+          }
+        });
+        box.hidden = false;
+        g.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', width: Math.min(el.clientWidth || 340, 400), locale: S.lang });
+      });
+    }).catch(function (e) { console.warn(e.message); });
+  }
+  // "Send again" button with a countdown
+  function startCountdown(btn, seconds, labelKey) {
+    var left = seconds, id;
+    function tick() {
+      if (!document.body.contains(btn)) { clearInterval(id); return; }
+      if (left <= 0) { clearInterval(id); btn.disabled = false; btn.textContent = t(labelKey); return; }
+      btn.disabled = true; btn.textContent = t('auth.resendIn', { s: left }); left--;
+    }
+    id = setInterval(tick, 1000); S.timers.push(id); tick();
+  }
+
+  function authShell(title, textHtml, inner) {
+    return '<div class="page admin-wrap auth-page"><div class="container"><div class="login-card auth-card">' +
+      '<h2>' + esc(title) + '</h2><p class="auth-sub">' + textHtml + '</p><div id="authMsg"></div>' + inner + '</div></div></div>';
+  }
+  function field(id, label, attrs, hint) {
+    return '<div class="field"><label for="' + id + '">' + esc(label) + '</label><input class="input" id="' + id + '" ' + attrs + '>' + (hint ? '<small class="field-hint">' + esc(hint) + '</small>' : '') + '</div>';
+  }
+  function codeField() {
+    return '<div class="field"><label for="u-code">' + esc(t('auth.code')) + '</label><input class="input code-input" id="u-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" required></div>';
+  }
+  function withEmail(key, email) { return esc(t(key, { email: '\u0001' })).replace('\u0001', '<b>' + esc(email || '') + '</b>'); }
+  var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  function pageLogin() {
+    return authShell(t('auth.loginTitle'), esc(t('auth.loginText')),
+      '<form id="loginUser" novalidate>' +
+      field('u-email', t('auth.email'), 'name="email" type="email" autocomplete="email" maxlength="150" required') +
+      field('u-pass', t('auth.password'), 'name="password" type="password" autocomplete="current-password" required') +
+      '<div class="auth-row"><a href="#/forgot">' + esc(t('auth.forgot')) + '</a></div>' +
+      '<button class="btn btn--primary" style="width:100%" type="submit">' + esc(t('auth.login')) + '</button></form>' +
+      googleBlock() +
+      '<p class="auth-foot">' + esc(t('auth.noAccount')) + ' <a href="#/register">' + esc(t('auth.register')) + '</a></p>');
+  }
+  function bindLogin() {
+    if (API.user.isLoggedIn()) { location.replace('#/account'); return; }
+    var f = document.getElementById('loginUser');
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var email = f.email.value.trim(), pass = f.password.value;
+      if (!email || !pass) { showMsg(esc(t('auth.errors.required'))); return; }
+      busy(f, true); showMsg('');
+      API.user.login(email, pass).then(onLoggedIn).catch(function (err) {
+        busy(f, false);
+        if (err.code === 'EMAIL_NOT_VERIFIED') {
+          API.user.resend(email, S.lang).catch(function () {}).then(function () { go('#/verify?email=' + encodeURIComponent(email)); });
+          return;
+        }
+        showMsg(esc(authError(err)));
+      });
+    });
+    mountGoogle();
+  }
+
+  function pageRegister() {
+    return authShell(t('auth.registerTitle'), esc(t('auth.registerText')),
+      '<form id="registerUser" novalidate>' +
+      field('u-name', t('auth.name'), 'name="name" autocomplete="name" maxlength="60" required') +
+      field('u-email', t('auth.email'), 'name="email" type="email" autocomplete="email" maxlength="150" required') +
+      field('u-pass', t('auth.password'), 'name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required', t('auth.passwordHint')) +
+      '<button class="btn btn--primary" style="width:100%" type="submit">' + esc(t('auth.register')) + '</button></form>' +
+      googleBlock() +
+      '<p class="auth-foot">' + esc(t('auth.haveAccount')) + ' <a href="#/login">' + esc(t('auth.login')) + '</a></p>');
+  }
+  function bindRegister() {
+    if (API.user.isLoggedIn()) { location.replace('#/account'); return; }
+    var f = document.getElementById('registerUser');
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var name = f.name.value.trim(), email = f.email.value.trim(), pass = f.password.value;
+      if (!name || !email || !pass) { showMsg(esc(t('auth.errors.required'))); return; }
+      if (!EMAIL_RE.test(email)) { showMsg(esc(t('contact.invalidEmail'))); return; }
+      if (pass.length < 8) { showMsg(esc(t('auth.errors.shortPassword'))); return; }
+      busy(f, true); showMsg('');
+      API.user.register(name, email, pass, S.lang).then(function () {
+        go('#/verify?email=' + encodeURIComponent(email));
+      }).catch(function (err) {
+        busy(f, false);
+        if (err.code === 'COOLDOWN') { go('#/verify?email=' + encodeURIComponent(email)); return; }
+        showMsg(esc(authError(err)) + (err.code === 'EMAIL_TAKEN' ? ' <a href="#/login">' + esc(t('auth.login')) + '</a> · <a href="#/forgot">' + esc(t('auth.forgot')) + '</a>' : ''));
+      });
+    });
+    mountGoogle();
+  }
+
+  function devNote() {
+    API.user.config().then(function (c) {
+      var el = document.getElementById('devNote');
+      if (el && !c.emailDelivery) el.innerHTML = '<div class="alert alert--info">' + esc(t('auth.devNote')) + '</div>';
+    }).catch(function () {});
+  }
+  // Wires the "Send again" button; send() returns a promise
+  function bindResend(send) {
+    var btn = document.getElementById('resendCode');
+    startCountdown(btn, 60, 'auth.resend');
+    btn.onclick = function () {
+      btn.disabled = true;
+      send().then(function () { showMsg(esc(t('auth.codeSent')), true); startCountdown(btn, 60, 'auth.resend'); })
+        .catch(function (err) { showMsg(esc(authError(err))); startCountdown(btn, (err.data && err.data.retryAfter) || 15, 'auth.resend'); });
+    };
+  }
+
+  function pageVerify(q) {
+    return authShell(t('auth.verifyTitle'), withEmail('auth.verifyText', q.email),
+      '<div id="devNote"></div><form id="verifyUser" novalidate>' + codeField() +
+      '<button class="btn btn--primary" style="width:100%" type="submit">' + esc(t('auth.confirm')) + '</button></form>' +
+      '<button class="btn btn--ghost btn--sm auth-resend" id="resendCode" type="button">' + esc(t('auth.resend')) + '</button>' +
+      '<p class="auth-foot">' + esc(t('auth.checkSpam')) + '</p>');
+  }
+  function bindVerify(q) {
+    if (!q.email) { location.replace('#/register'); return; }
+    var f = document.getElementById('verifyUser'), input = f.code;
+    input.focus();
+    function submit() {
+      var code = input.value.replace(/\D/g, '');
+      if (code.length !== 6) { showMsg(esc(t('auth.errors.codeFormat'))); return; }
+      busy(f, true); showMsg('');
+      API.user.verify(q.email, code).then(onLoggedIn).catch(function (err) {
+        busy(f, false); input.select();
+        showMsg(esc(authError(err)) + (err.code === 'ALREADY_VERIFIED' ? ' <a href="#/login">' + esc(t('auth.login')) + '</a>' : ''));
+      });
+    }
+    input.addEventListener('input', function () { input.value = input.value.replace(/\D/g, '').slice(0, 6); if (input.value.length === 6) submit(); });
+    f.addEventListener('submit', function (e) { e.preventDefault(); submit(); });
+    bindResend(function () { return API.user.resend(q.email, S.lang); });
+    devNote();
+  }
+
+  function pageForgot(q) {
+    if (!q.email) {
+      return authShell(t('auth.forgotTitle'), esc(t('auth.forgotText')),
+        '<form id="forgotUser" novalidate>' + field('u-email', t('auth.email'), 'name="email" type="email" autocomplete="email" maxlength="150" required') +
+        '<button class="btn btn--primary" style="width:100%" type="submit">' + esc(t('auth.sendCode')) + '</button></form>' +
+        '<p class="auth-foot"><a href="#/login">' + esc(t('auth.backToLogin')) + '</a></p>');
+    }
+    return authShell(t('auth.forgotTitle'), withEmail('auth.resetText', q.email),
+      '<div id="devNote"></div><form id="resetUser" novalidate>' + codeField() +
+      field('u-pass', t('auth.newPassword'), 'name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required', t('auth.passwordHint')) +
+      '<button class="btn btn--primary" style="width:100%" type="submit">' + esc(t('auth.savePassword')) + '</button></form>' +
+      '<button class="btn btn--ghost btn--sm auth-resend" id="resendCode" type="button">' + esc(t('auth.resend')) + '</button>' +
+      '<p class="auth-foot">' + esc(t('auth.checkSpam')) + ' · <a href="#/login">' + esc(t('auth.backToLogin')) + '</a></p>');
+  }
+  function bindForgot(q) {
+    var f1 = document.getElementById('forgotUser');
+    if (f1) {
+      f1.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var email = f1.email.value.trim();
+        if (!EMAIL_RE.test(email)) { showMsg(esc(t('contact.invalidEmail'))); return; }
+        busy(f1, true); showMsg('');
+        API.user.forgot(email, S.lang).then(function () { go('#/forgot?email=' + encodeURIComponent(email)); })
+          .catch(function (err) {
+            busy(f1, false);
+            if (err.code === 'COOLDOWN') { go('#/forgot?email=' + encodeURIComponent(email)); return; }
+            showMsg(esc(authError(err)));
+          });
+      });
+      return;
+    }
+    var f = document.getElementById('resetUser');
+    f.code.focus();
+    f.code.addEventListener('input', function () { f.code.value = f.code.value.replace(/\D/g, '').slice(0, 6); });
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var code = f.code.value, pass = f.password.value;
+      if (!/^\d{6}$/.test(code)) { showMsg(esc(t('auth.errors.codeFormat'))); return; }
+      if (pass.length < 8) { showMsg(esc(t('auth.errors.shortPassword'))); return; }
+      busy(f, true); showMsg('');
+      API.user.reset(q.email, code, pass).then(onLoggedIn).catch(function (err) { busy(f, false); showMsg(esc(authError(err))); });
+    });
+    bindResend(function () { return API.user.forgot(q.email, S.lang); });
+    devNote();
+  }
+
+  function pageAccount() {
+    if (!API.user.isLoggedIn()) return pageLogin();
+    var u = API.user.info || {};
+    var favs = S.favorites.map(bySlug).filter(Boolean);
+    return '<div class="page admin-wrap"><div class="container account">' +
+      '<div class="account-head"><span class="avatar avatar--lg">' + esc((u.name || '?').charAt(0).toUpperCase()) + '</span>' +
+      '<div class="account-head__text"><h1>' + esc(u.name) + '</h1><p>' + esc(u.email) +
+      (u.createdAt ? ' · ' + esc(t('account.since', { date: new Date(u.createdAt).toLocaleDateString(S.lang) })) : '') +
+      (u.google ? ' · <span class="chip chip--blue">' + esc(t('account.googleLinked')) + '</span>' : '') + '</p></div>' +
+      '<button class="btn btn--ghost btn--sm" id="logoutUser">' + esc(t('account.logout')) + '</button></div>' +
+      '<div class="account-grid">' +
+      '<div class="panel"><h3>' + esc(t('account.profile')) + '</h3><form id="nameForm" novalidate>' +
+      field('acc-name', t('auth.name'), 'name="name" maxlength="60" required value="' + esc(u.name) + '"') +
+      '<button class="btn btn--primary btn--sm" type="submit">' + esc(t('account.save')) + '</button></form></div>' +
+      '<div class="panel"><h3>' + esc(u.hasPassword ? t('account.changePassword') : t('account.setPassword')) + '</h3>' +
+      (u.hasPassword ? '' : '<p class="field-hint" style="margin-top:0">' + esc(t('account.setPasswordText')) + '</p>') +
+      '<form id="pwForm" novalidate>' +
+      (u.hasPassword ? field('acc-cur', t('auth.currentPassword'), 'name="current" type="password" autocomplete="current-password" required') : '') +
+      field('acc-new', t('auth.newPassword'), 'name="next" type="password" autocomplete="new-password" minlength="8" required', t('auth.passwordHint')) +
+      '<button class="btn btn--primary btn--sm" type="submit">' + esc(t('account.save')) + '</button></form></div>' +
+      '<div class="panel full"><div class="panel-head"><h3>' + esc(t('account.favorites')) + '</h3><span class="mode-pill">' + esc(t('account.favCount', { n: favs.length })) + '</span></div>' +
+      (favs.length ? '<div class="chips" style="margin-bottom:14px">' + favs.map(function (d) { return '<a class="chip" href="#/destination/' + esc(d.slug) + '">' + esc(loc(d.name)) + '</a>'; }).join('') + '</div>' : '<p style="color:var(--muted)">' + esc(t('favorites.empty')) + '</p>') +
+      '<a class="btn btn--ghost btn--sm" href="#/favorites">' + esc(t('account.openFavorites')) + '</a></div>' +
+      '<div class="panel full"><h3>' + esc(t('account.trips')) + '</h3><div id="accTrips" class="saved-routes"><p style="color:var(--muted)">' + esc(t('common.loading')) + '</p></div></div>' +
+      '</div></div></div>';
+  }
+  function loadAccountTrips() {
+    var box = document.getElementById('accTrips'); if (!box) return;
+    API.user.trips().then(function (list) {
+      if (!list.length) { box.innerHTML = '<p style="color:var(--muted);margin:0">' + esc(t('account.noTrips')) + '</p><a class="btn btn--ghost btn--sm" style="justify-self:start" href="#/planner">' + esc(t('account.openPlanner')) + '</a>'; return; }
+      drawSaved(box, list.map(function (x) { return { id: x.id, plan: x.plan }; }), function (id) {
+        API.user.deleteTrip(id).then(function () { toast(t('account.tripDeleted')); loadAccountTrips(); }).catch(userFail);
+      });
+      // "Open" here goes to the planner with that route
+      box.querySelectorAll('[data-open-route]').forEach(function (b) {
+        b.onclick = function () { var s = list.filter(function (x) { return String(x.id) === b.dataset.openRoute; })[0]; if (s) { S.lastPlan = s.plan; location.hash = '#/planner'; } };
+      });
+    }).catch(userFail);
+  }
+  function bindAccount() {
+    if (!API.user.isLoggedIn()) { bindLogin(); return; }
+    document.getElementById('logoutUser').onclick = logoutUser;
+    var nf = document.getElementById('nameForm');
+    nf.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var name = nf.name.value.trim(); if (!name) return;
+      busy(nf, true);
+      API.user.updateName(name).then(function () { toast(t('account.saved')); render(); }).catch(function (err) { busy(nf, false); userFail(err); });
+    });
+    var pf = document.getElementById('pwForm');
+    pf.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var next = pf.next.value, cur = pf.current ? pf.current.value : '';
+      if (next.length < 8) { toast(t('auth.errors.shortPassword')); return; }
+      busy(pf, true);
+      API.user.changePassword(cur, next).then(function () { toast(t('account.passwordChanged')); render(); })
+        .catch(function (err) { busy(pf, false); userFail(err); });
+    });
+    loadAccountTrips();
   }
 
   // ---------- Admin ----------
@@ -811,13 +1175,21 @@
     '/about': [pageAbout, null, 'about'],
     '/favorites': [pageFavorites, bindFavorites, 'favorites'],
     '/contact': [pageContact, bindContact, 'contact'],
-    '/admin': [pageAdmin, bindAdmin, 'admin']
+    '/admin': [pageAdmin, bindAdmin, 'admin'],
+    '/login': [pageLogin, bindLogin, 'login'],
+    '/register': [pageRegister, bindRegister, 'account'],
+    '/verify': [pageVerify, bindVerify, 'account'],
+    '/forgot': [pageForgot, bindForgot, 'account'],
+    '/account': [pageAccount, bindAccount, 'account']
   };
+  var ACCOUNT_PAGES = ['/login', '/register', '/verify', '/forgot', '/account'];
   var lastPath = null;
   function render() {
     var h = parseHash();
     var r = ROUTES[h.path] || ROUTES['/'];
+    if (ACCOUNT_PAGES.indexOf(h.path) !== -1 && !API.user.available()) r = ROUTES['/']; // static demo has no server accounts
     destroyMaps();
+    S.timers.forEach(clearInterval); S.timers = [];
     renderHeader();
     var arg = h.path === '/destination' ? h.param : h.query;
     app.innerHTML = r[0](arg);
@@ -840,6 +1212,14 @@
     });
   }
 
+  // Re-check a saved login on page load and load the account's favorites.
+  function restoreSession() {
+    if (!API.user.isLoggedIn()) return Promise.resolve();
+    return Promise.all([API.user.me(), API.user.favorites()])
+      .then(function (r) { setFavs(r[1]); })
+      .catch(function (err) { if (err && err.status === 401) { API.user.logout(); setFavs([]); } });
+  }
+
   // ---------- Global events ----------
   document.addEventListener('click', function (e) {
     var fav = e.target.closest('[data-fav]');
@@ -860,7 +1240,7 @@
 
   // ---------- Boot ----------
   API.init()
-    .then(function () { return Promise.all([setLang(S.lang), reloadData()]); })
+    .then(function () { return Promise.all([setLang(S.lang), reloadData(), restoreSession()]); })
     .then(function () { renderFooter(); render(); })
     .catch(function (err) {
       console.error(err);

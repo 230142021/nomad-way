@@ -56,3 +56,44 @@ CREATE TABLE IF NOT EXISTS admins (
   password_hash  VARCHAR(255) NOT NULL,       -- scrypt: salt:hash (hex)
   created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+-- ---------- Site users (registration with e-mail confirmation, added in v1.2) ----------
+CREATE TABLE IF NOT EXISTS users (
+  id                   SERIAL PRIMARY KEY,
+  email                VARCHAR(150) NOT NULL UNIQUE,      -- stored lowercase
+  name                 VARCHAR(60)  NOT NULL,
+  password_hash        VARCHAR(255) NOT NULL,             -- scrypt: salt:hash (hex)
+  verified             BOOLEAN      NOT NULL DEFAULT FALSE,
+  password_changed_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),  -- tokens issued before this are rejected
+  created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+-- Google sign-in: Google account id ("sub"). Users who only signed in with Google have an empty password_hash.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR(64) UNIQUE;
+
+-- One-time 6-digit codes sent by e-mail (purpose: 'verify' or 'reset'). Only a hash of the code is stored.
+CREATE TABLE IF NOT EXISTS email_codes (
+  email       VARCHAR(150) NOT NULL,
+  purpose     VARCHAR(10)  NOT NULL CHECK (purpose IN ('verify', 'reset')),
+  code_hash   VARCHAR(128) NOT NULL,
+  attempts    INTEGER      NOT NULL DEFAULT 0,
+  expires_at  TIMESTAMPTZ  NOT NULL,
+  sent_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (email, purpose)
+);
+
+CREATE TABLE IF NOT EXISTS user_favorites (
+  user_id     INTEGER     NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  slug        VARCHAR(80) NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, slug)
+);
+
+CREATE TABLE IF NOT EXISTS user_trips (
+  id          SERIAL PRIMARY KEY,
+  user_id     INTEGER      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title       VARCHAR(200) NOT NULL DEFAULT '',
+  plan        JSONB        NOT NULL,                -- result of POST /api/planner
+  created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_user_trips_user ON user_trips (user_id, created_at DESC);

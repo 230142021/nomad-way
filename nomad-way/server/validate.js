@@ -84,4 +84,41 @@ function contact(body) {
   return { value: m, errors };
 }
 
-module.exports = { destination, routes, contact };
+// ----- site users -----
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const normEmail = v => str(v, 150).toLowerCase();
+const passwordOk = p => typeof p === 'string' && p.length >= 8 && p.length <= 128;
+
+function email(body) {
+  const e = normEmail(body.email);
+  return { value: e, errors: EMAIL_RE.test(e) ? [] : ['email'] };
+}
+
+function register(body) {
+  const v = { name: str(body.name, 60), email: normEmail(body.email), password: body.password, lang: body.lang === 'ru' ? 'ru' : 'en' };
+  const errors = [];
+  if (!v.name) errors.push('name');
+  if (!EMAIL_RE.test(v.email)) errors.push('email');
+  if (!passwordOk(v.password)) errors.push('password (8–128 characters)');
+  return { value: v, errors };
+}
+
+function codeInput(body, withPassword) {
+  const v = { email: normEmail(body.email), code: str(String(body.code == null ? '' : body.code), 10), password: body.password };
+  const errors = [];
+  if (!EMAIL_RE.test(v.email)) errors.push('email');
+  if (!/^\d{6}$/.test(v.code)) errors.push('code (6 digits)');
+  if (withPassword && !passwordOk(v.password)) errors.push('password (8–128 characters)');
+  return { value: v, errors };
+}
+
+function trip(body) {
+  const plan = body && body.plan;
+  const errors = [];
+  if (!plan || typeof plan !== 'object' || !Array.isArray(plan.days) || !plan.days.length || !plan.template || !plan.input) errors.push('plan');
+  else if (JSON.stringify(plan).length > 100000) errors.push('plan (too large)');
+  const title = str(body.title, 200) || (plan && plan.template && plan.template.title && str(plan.template.title.en, 200)) || '';
+  return { value: { title, plan }, errors };
+}
+
+module.exports = { destination, routes, contact, email, register, codeInput, trip, passwordOk };

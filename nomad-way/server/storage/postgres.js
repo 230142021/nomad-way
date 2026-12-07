@@ -111,5 +111,100 @@ module.exports = {
       'INSERT INTO admins (username, password_hash) VALUES ($1, $2) ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash',
       [username, passwordHash]
     );
+  },
+
+  // ----- site users -----
+  async findUserByEmail(email) {
+    const { rows } = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+    return rows[0] || null;
+  },
+  async findUserByGoogleId(gid) {
+    const { rows } = await pool.query('SELECT * FROM users WHERE google_id = $1', [gid]);
+    return rows[0] || null;
+  },
+  async findUserById(id) {
+    const { rows } = await pool.query('SELECT * FROM users WHERE id = $1', [Number(id) || 0]);
+    return rows[0] || null;
+  },
+  async createUser(u) {
+    const { rows } = await pool.query(
+      'INSERT INTO users (email, name, password_hash, verified, google_id, password_changed_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+      [u.email, u.name, u.password_hash || '', !!u.verified, u.google_id || null, new Date()]
+    );
+    return rows[0];
+  },
+  // fields: any of name, password_hash, verified, password_changed_at
+  async updateUser(id, fields) {
+    const allowed = ['name', 'password_hash', 'verified', 'password_changed_at', 'google_id'];
+    const keys = Object.keys(fields).filter(k => allowed.includes(k));
+    if (!keys.length) return this.findUserById(id);
+    const sets = keys.map((k, i) => `${k} = $${i + 1}`).join(', ');
+    const { rows } = await pool.query(`UPDATE users SET ${sets} WHERE id = $${keys.length + 1} RETURNING *`, keys.map(k => fields[k]).concat([id]));
+    return rows[0] || null;
+  },
+
+  async saveCode(email, purpose, codeHash, expiresAt) {
+    await pool.query(
+      `INSERT INTO email_codes (email, purpose, code_hash, attempts, expires_at, sent_at) VALUES ($1, $2, $3, 0, $4, NOW())
+       ON CONFLICT (email, purpose) DO UPDATE SET code_hash = EXCLUDED.code_hash, attempts = 0, expires_at = EXCLUDED.expires_at, sent_at = NOW()`,
+      [email, purpose, codeHash, expiresAt]
+    );
+  },
+  async getCode(email, purpose) {
+    const { rows } = await pool.query('SELECT * FROM email_codes WHERE email = $1 AND purpose = $2', [email, purpose]);
+    return rows[0] || null;
+  },
+  async bumpCodeAttempts(email, purpose) {
+    await pool.query('UPDATE email_codes SET attempts = attempts + 1 WHERE email = $1 AND purpose = $2', [email, purpose]);
+  },
+  async deleteCode(email, purpose) {
+    await pool.query('DELETE FROM email_codes WHERE email = $1 AND purpose = $2', [email, purpose]);
+  },
+
+  async listFavorites(userId) {
+    const { rows } = await pool.query('SELECT slug FROM user_favorites WHERE user_id = $1 ORDER BY created_at ASC', [userId]);
+    return rows.map(r => r.slug);
+  },
+  async addFavorite(userId, slug) {
+    await pool.query('INSERT INTO user_favorites (user_id, slug) VALUES ($1, $2) ON CONFLICT DO NOTHING', [userId, slug]);
+  },
+  async removeFavorite(userId, slug) {
+    const { rowCount } = await pool.query('DELETE FROM user_favorites WHERE user_id = $1 AND slug = $2', [userId, slug]);
+    return rowCount > 0;
+  },
+  async setFavorites(userId, slugs) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM user_favorites WHERE user_id = $1', [userId]);
+      // clock_timestamp() (not NOW()) keeps the given order inside one transaction
+      for (const s of slugs) await client.query('INSERT INTO user_favorites (user_id, slug, created_at) VALUES ($1, $2, clock_timestamp()) ON CONFLICT DO NOTHING', [userId, s]);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  },
+
+  async listTrips(userId) {
+    const { rows } = await pool.query('SELECT id, title, plan, created_at FROM user_trips WHERE user_id = $1 ORDER BY created_at DESC, id DESC', [userId]);
+    return rows;
+  },
+  async countTrips(userId) {
+    const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM user_trips WHERE user_id = $1', [userId]);
+    return rows[0].n;
+  },
+  async addTrip(userId, title, plan) {
+    const { rows } = await pool.query(
+      'INSERT INTO user_trips (user_id, title, plan) VALUES ($1, $2, $3) RETURNING id, title, plan, created_at',
+      [userId, title, plan]
+    );
+    return rows[0];
+  },
+  async deleteTrip(userId, id) {
+    const { rowCount } = await pool.query('DELETE FROM user_trips WHERE user_id = $1 AND id = $2', [userId, Number(id) || 0]);
+    return rowCount > 0;
   }
 };
