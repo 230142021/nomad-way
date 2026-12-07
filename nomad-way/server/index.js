@@ -21,6 +21,9 @@ app.use((req, res, next) => {
   next();
 });
 
+// API documentation (Swagger UI) — must be before the SPA fallback below
+require('./docs/swagger')(app);
+
 app.use('/api', require('./routes/public'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
@@ -49,7 +52,7 @@ async function ensureAdmin() {
 
 store.ping()
   .then(ensureAdmin)
-  .then(() => app.listen(PORT, () => console.log(`Nomad Way running on http://localhost:${PORT}  (storage: ${store.kind})`)))
+  .then(() => app.listen(PORT, () => console.log(`Nomad Way running on http://localhost:${PORT}  (storage: ${store.kind})\nAPI docs: http://localhost:${PORT}/api-docs`)))
   .catch(err => {
     console.error('Failed to start:', err.message);
     process.exit(1);

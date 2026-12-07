@@ -66,6 +66,12 @@ nomad-way/
 
 ## API (ТЗ, раздел 9)
 
+**Swagger-документация:** `http://localhost:3000/api-docs` (на Render — `https://<ваш-сайт>.onrender.com/api-docs`).
+Там описаны все эндпоинты, тела запросов и коды ответов, и каждый запрос можно отправить кнопкой **Try it out**.
+Для 🔒-эндпоинтов: выполните `POST /api/admin/login`, скопируйте `token`, нажмите **Authorize** и вставьте его.
+Спецификация OpenAPI в JSON: `/api-docs.json` (можно импортировать в Postman). Исходник — `server/docs/openapi.js`.
+
+
 | Метод | Endpoint | Назначение |
 |---|---|---|
 | GET | `/api/destinations` | Список (поддерживает `?q=&region=&category=&season=&difficulty=`) |
