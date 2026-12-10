@@ -111,6 +111,17 @@ module.exports = {
       'Then send `Authorization: Bearer <user token>` to the `/api/me/...` endpoints (in Swagger: **Authorize → userAuth**). User tokens are valid for **30 days**; they stop working when the password is changed or reset.',
       'Admin and user tokens are separate: one never opens the other\'s endpoints.',
       '',
+      '### Booking a tour 🧳',
+      '1. Build a route: `POST /api/planner` → plan.',
+      '2. Show the price live: `POST /api/bookings/quote` with `{ plan, startDate, adults, children }` (no login needed). It returns `errors` (e.g. `SEASON_MISMATCH`, `DATE_TOO_SOON`) together with the price, so the form can show both.',
+      '3. Logged-in user sends the request: `POST /api/me/bookings` → status `pending`. The owner gets a Telegram message, the user an e-mail.',
+      '4. Admin confirms or declines: `PATCH /api/admin/bookings/{id}` (`pending → confirmed | rejected | cancelled`, `confirmed → completed | cancelled`). The user gets an e-mail.',
+      '5. The user can cancel until 2 days before the start: `POST /api/me/bookings/{id}/cancel`.',
+      '',
+      '**The server never trusts the plan or price from the browser:** it rebuilds the route from `plan.input` and computes the price itself.',
+      'Price = days × (adults × day rate + children × ½ day rate) + km × 30 KGS × vehicles (1 per 6 people). Day rate: relaxed 5000, balanced 4500, active 4000 KGS.',
+      'Rules: start 3–365 days from today (Bishkek time), start date must be in the season the route was built for, 1–20 travellers, no second active booking of the same route on the same date.',
+      '',
       '**Codes:** valid 15 minutes, max 5 wrong attempts (then the code is burned), a new code can be requested once per 60 seconds.',
       'Account errors include a machine-readable `code` (e.g. `INVALID_CODE`, `EMAIL_TAKEN`) — use it to choose the message in the UI instead of parsing `error`.',
       '',
@@ -125,6 +136,7 @@ module.exports = {
     { name: 'Contact', description: 'Feedback form' },
     { name: 'Auth', description: 'User registration with e-mail code, login, password reset, Google sign-in' },
     { name: 'Account', description: 'The logged-in user\'s profile, favorites and saved trips (requires user token)' },
+    { name: 'Bookings', description: 'Booking a tour built in the Trip Planner: price quote, requests, statuses' },
     { name: 'Admin', description: 'Authentication and content management (requires Bearer token)' }
   ],
   paths: {
@@ -634,6 +646,106 @@ module.exports = {
       }
     },
 
+    '/api/bookings/quote': {
+      post: {
+        tags: ['Bookings'],
+        summary: 'Price and date check for a route (no login)',
+        description: 'Always `200` when a plan is given: `ok` tells whether the booking would be accepted, `errors` lists the problems (same codes as `POST /api/me/bookings`), ' +
+          '`quote` is the price (null only if the number of travellers is invalid), `plan` is the route as rebuilt by the server.',
+        operationId: 'bookingQuote',
+        requestBody: json('#/components/schemas/QuoteRequest', { plan: { input: { duration: '4-7', interests: ['nature'], season: 'summer', style: 'balanced' } }, startDate: '2027-06-01', adults: 2, children: 1 }),
+        responses: {
+          200: { description: 'Quote.', content: { 'application/json': { schema: { $ref: '#/components/schemas/QuoteResponse' } } } },
+          400: errc('No `plan` / `input`.', 'plan (result of /api/planner) or input is required', 'VALIDATION'),
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/me/bookings': {
+      get: {
+        tags: ['Bookings'],
+        summary: 'My bookings',
+        description: 'Newest first. `canCancel` tells whether the cancel button should be shown.',
+        operationId: 'listMyBookings',
+        security: userAuth,
+        responses: {
+          200: { description: 'Array of bookings.', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Booking' } } } } },
+          401: userUnauthorized,
+          500: responses.ServerError
+        }
+      },
+      post: {
+        tags: ['Bookings'],
+        summary: 'Book a tour',
+        description: 'Creates a request with status `pending`. `name` and `email` default to the account’s. The route and the price are computed by the server.',
+        operationId: 'createBooking',
+        security: userAuth,
+        requestBody: json('#/components/schemas/BookingRequest', { plan: { input: { duration: '4-7', interests: ['nature'], season: 'summer', style: 'balanced' } }, startDate: '2027-06-01', adults: 2, children: 1, name: 'Aigerim', phone: '+996 555 123 456', comment: 'Airport pick-up please', lang: 'ru' }),
+        responses: {
+          201: { description: 'Booking created.', content: { 'application/json': { schema: { $ref: '#/components/schemas/Booking' } } } },
+          400: errc('Invalid input. `fields` lists every problem: `INVALID_DATE`, `DATE_TOO_SOON` (+ `earliest`), `DATE_TOO_FAR`, `SEASON_MISMATCH` (+ `routeSeason`, `dateSeason`), `INVALID_PEOPLE`, `TOO_MANY_PEOPLE`, `INVALID_PHONE`, `VALIDATION`; or `LIMIT` (10 active bookings).',
+            'This route was built for summer, but 2027-01-10 is winter. …', 'SEASON_MISMATCH', { fields: [{ field: 'startDate', code: 'SEASON_MISMATCH', routeSeason: 'summer', dateSeason: 'winter' }] }),
+          401: userUnauthorized,
+          409: errc('An active booking of this route on this date already exists.', 'You already have a booking of this route on this date', 'DUPLICATE_BOOKING'),
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/me/bookings/{id}/cancel': {
+      post: {
+        tags: ['Bookings'],
+        summary: 'Cancel my booking',
+        description: 'Allowed for `pending` and `confirmed` bookings until 2 days before the start (Bishkek time).',
+        operationId: 'cancelMyBooking',
+        security: userAuth,
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' }, example: 1 }],
+        responses: {
+          200: { description: 'Cancelled booking.', content: { 'application/json': { schema: { $ref: '#/components/schemas/Booking' } } } },
+          401: userUnauthorized,
+          404: err('No such booking for this user.', 'Booking not found'),
+          409: errc('`TOO_LATE` (less than 2 days before the start) or `FINAL_STATUS` (already cancelled / rejected / completed).', 'Bookings can be cancelled online until 2 days before the start. Please contact us.', 'TOO_LATE'),
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/admin/bookings': {
+      get: {
+        tags: ['Admin'],
+        summary: 'All bookings 🔒',
+        description: 'Newest first; with `status` — that status only, sorted by start date.',
+        operationId: 'adminListBookings',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'status', in: 'query', schema: { type: 'string', enum: ['pending', 'confirmed', 'rejected', 'cancelled', 'completed'] } }],
+        responses: {
+          200: { description: 'Array of bookings (with `userId`, `userEmail`).', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Booking' } } } } },
+          400: errc('Unknown status.', 'Unknown status', 'VALIDATION'),
+          401: responses.Unauthorized,
+          500: responses.ServerError
+        }
+      }
+    },
+    '/api/admin/bookings/{id}': {
+      patch: {
+        tags: ['Admin'],
+        summary: 'Change booking status / note 🔒',
+        description: 'Allowed changes: `pending → confirmed | rejected | cancelled`, `confirmed → completed | cancelled`; final statuses cannot change. ' +
+          'A status change e-mails the client (in `lang`, default ru) with `adminNote`.',
+        operationId: 'adminUpdateBooking',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' }, example: 1 }],
+        requestBody: json({ type: 'object', properties: { status: { type: 'string', enum: ['confirmed', 'rejected', 'cancelled', 'completed'] }, adminNote: { type: 'string', maxLength: 1000 }, lang: { type: 'string', enum: ['en', 'ru'] } } },
+          { status: 'confirmed', adminNote: 'Your guide is Azamat, he will meet you at the airport.' }),
+        responses: {
+          200: { description: 'Updated booking.', content: { 'application/json': { schema: { $ref: '#/components/schemas/Booking' } } } },
+          400: errc('Unknown status.', 'Unknown status', 'VALIDATION'),
+          401: responses.Unauthorized,
+          404: err('No such booking.', 'Booking not found'),
+          409: errc('This status change is not allowed (`allowed` lists the possible ones).', 'Cannot change status from pending to completed', 'INVALID_TRANSITION', { allowed: ['confirmed', 'rejected', 'cancelled'] }),
+          500: responses.ServerError
+        }
+      }
+    },
+
     '/api/admin/messages': {
       get: {
         tags: ['Admin'],
@@ -674,10 +786,80 @@ module.exports = {
             type: 'string',
             description: 'Machine-readable reason (account endpoints). Use it to pick the UI message.',
             enum: ['VALIDATION', 'EMAIL_TAKEN', 'EMAIL_NOT_VERIFIED', 'ALREADY_VERIFIED', 'INVALID_CREDENTIALS', 'USE_GOOGLE', 'INVALID_CODE', 'CODE_EXPIRED',
-              'TOO_MANY_ATTEMPTS', 'COOLDOWN', 'MAIL_FAILED', 'RATE_LIMITED', 'WRONG_PASSWORD', 'INVALID_GOOGLE_TOKEN', 'GOOGLE_DISABLED', 'LIMIT']
+              'TOO_MANY_ATTEMPTS', 'COOLDOWN', 'MAIL_FAILED', 'RATE_LIMITED', 'WRONG_PASSWORD', 'INVALID_GOOGLE_TOKEN', 'GOOGLE_DISABLED', 'LIMIT',
+              'INVALID_DATE', 'DATE_TOO_SOON', 'DATE_TOO_FAR', 'SEASON_MISMATCH', 'INVALID_PEOPLE', 'TOO_MANY_PEOPLE', 'INVALID_PHONE', 'DUPLICATE_BOOKING',
+              'TOO_LATE', 'FINAL_STATUS', 'INVALID_TRANSITION']
           },
           retryAfter: { type: 'integer', description: 'Only with `COOLDOWN`: seconds until a new code can be requested.' },
           attemptsLeft: { type: 'integer', description: 'Only with `INVALID_CODE`: wrong guesses left before the code is burned.' }
+        }
+      },
+      QuoteRequest: {
+        type: 'object',
+        required: ['plan'],
+        properties: {
+          plan: { description: 'Result of `POST /api/planner` (only `plan.input` is used). Alternatively send `input` directly.', allOf: [{ $ref: '#/components/schemas/PlannerResult' }] },
+          startDate: { type: 'string', format: 'date', example: '2027-06-01' },
+          adults: { type: 'integer', minimum: 1, maximum: 20, example: 2 },
+          children: { type: 'integer', minimum: 0, maximum: 20, default: 0, description: 'Under 12, half price.' }
+        }
+      },
+      BookingRequest: {
+        allOf: [{ $ref: '#/components/schemas/QuoteRequest' }, {
+          type: 'object',
+          required: ['startDate', 'adults', 'phone'],
+          properties: {
+            name: { type: 'string', maxLength: 100, description: 'Defaults to the account name.' },
+            phone: { type: 'string', maxLength: 30, example: '+996 555 123 456', description: 'At least 7 digits.' },
+            email: { type: 'string', format: 'email', description: 'Defaults to the account e-mail.' },
+            comment: { type: 'string', maxLength: 1000 },
+            lang: { type: 'string', enum: ['en', 'ru'], default: 'ru', description: 'Language of the confirmation e-mail.' }
+          }
+        }]
+      },
+      Quote: {
+        type: 'object',
+        properties: {
+          startDate: { type: 'string', format: 'date' }, endDate: { type: 'string', format: 'date', nullable: true },
+          days: { type: 'integer', example: 7 }, nights: { type: 'integer', example: 6 },
+          adults: { type: 'integer' }, children: { type: 'integer' }, vehicles: { type: 'integer', example: 1 },
+          currency: { type: 'string', example: 'KGS' },
+          breakdown: {
+            type: 'object',
+            properties: {
+              dayRate: { type: 'integer', example: 4500 }, childRate: { type: 'integer', example: 2250 }, stay: { type: 'integer', example: 78750 },
+              km: { type: 'integer', example: 705 }, kmRate: { type: 'integer', example: 30 }, transport: { type: 'integer', example: 21150 }
+            }
+          },
+          total: { type: 'integer', example: 99900 }
+        }
+      },
+      QuoteResponse: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          errors: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, code: { type: 'string' }, message: { type: 'string' }, earliest: { type: 'string', format: 'date' }, routeSeason: { type: 'string' }, dateSeason: { type: 'string' } } } },
+          quote: { allOf: [{ $ref: '#/components/schemas/Quote' }], nullable: true },
+          plan: { $ref: '#/components/schemas/PlannerResult' }
+        }
+      },
+      Booking: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer', example: 1 },
+          templateId: { type: 'string', example: 'issykkul-loop' },
+          title: { $ref: '#/components/schemas/LocalizedText' },
+          plan: { $ref: '#/components/schemas/PlannerResult' },
+          startDate: { type: 'string', format: 'date', example: '2027-06-01' },
+          endDate: { type: 'string', format: 'date', example: '2027-06-07' },
+          adults: { type: 'integer', example: 2 }, children: { type: 'integer', example: 1 },
+          name: { type: 'string' }, phone: { type: 'string' }, email: { type: 'string', format: 'email' }, comment: { type: 'string' },
+          price: { type: 'integer', example: 99900 }, currency: { type: 'string', example: 'KGS' },
+          status: { type: 'string', enum: ['pending', 'confirmed', 'rejected', 'cancelled', 'completed'] },
+          adminNote: { type: 'string', description: 'Message from the manager to the client.' },
+          canCancel: { type: 'boolean', description: 'The user may cancel it now.' },
+          createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' },
+          userId: { type: 'integer', description: 'Admin only.' }, userEmail: { type: 'string', description: 'Admin only.' }
         }
       },
       AuthConfig: {
@@ -887,7 +1069,10 @@ module.exports = {
             description: 'Selected destinations in travel order (for drawing the route on the map).',
             items: {
               type: 'object',
-              properties: { slug: { type: 'string' }, days: { type: 'integer' }, lat: { type: 'number' }, lng: { type: 'number' } }
+              properties: {
+                slug: { type: 'string' }, days: { type: 'integer', description: '0 for sights on the way.' }, lat: { type: 'number' }, lng: { type: 'number' },
+                via: { type: 'boolean' }, daytrip: { type: 'boolean' }
+              }
             }
           },
           days: {
@@ -897,12 +1082,26 @@ module.exports = {
               properties: {
                 day: { type: 'integer', example: 1 },
                 slug: { type: 'string', description: 'Destination of this day.', example: 'bishkek' },
-                kind: { type: 'string', enum: ['start', 'arrive', 'explore', 'free'], description: '`start` first day, `arrive` travel day, `explore` sightseeing, `free` rest day.' },
+                kind: {
+                  type: 'string', enum: ['start', 'arrive', 'explore', 'free', 'daytrip', 'transit', 'return'],
+                  description: '`start` first day, `arrive` moving to a new place, `explore` sightseeing, `free` rest day, `daytrip` trip from the current hotel and back, ' +
+                    '`transit` long drive with a night on the way, `return` drive back to Bishkek / departure.'
+                },
                 travel: {
                   type: 'object',
                   nullable: true,
-                  description: 'Only on `arrive` days, otherwise null.',
-                  properties: { from: { type: 'string' }, km: { type: 'integer' }, hours: { type: 'number' } }
+                  description: 'Drive of this day (null when there is none).',
+                  properties: {
+                    from: { type: 'string' }, km: { type: 'integer' }, hours: { type: 'number', description: 'Driving time plus ~1 h per sight on the way.' },
+                    via: { type: 'array', items: { type: 'string' }, description: 'Small sights visited on the way (no overnight stay).' },
+                    daytrip: { type: 'boolean', description: 'km is there and back.' },
+                    continued: { type: 'boolean', description: 'Second half of a long transfer.' }
+                  }
+                },
+                back: {
+                  type: 'object', nullable: true,
+                  description: 'Short trips only: the drive back to Bishkek in the evening of the last day.',
+                  properties: { from: { type: 'string' }, to: { type: 'string' }, km: { type: 'integer' }, hours: { type: 'number' } }
                 },
                 activities: { type: 'array', items: { type: 'string' } }
               }

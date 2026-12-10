@@ -108,6 +108,13 @@
         var e = new Error('Invalid credentials'); e.status = 401; return Promise.reject(e);
       },
       logout: function () { API.token = null; LS.del('nw_admin_token'); },
+      bookings: function (status) {
+        if (API.mode !== 'server') return Promise.resolve([]);
+        return fetchJSON('/api/admin/bookings' + (status ? '?status=' + encodeURIComponent(status) : ''), { headers: API.admin._auth() });
+      },
+      updateBooking: function (id, fields) {
+        return fetchJSON('/api/admin/bookings/' + encodeURIComponent(id), { method: 'PATCH', headers: API.admin._auth(), body: JSON.stringify(fields) });
+      },
       saveDestination: function (d, isNew) {
         if (API.mode === 'server') {
           var url = isNew ? '/api/admin/destinations' : '/api/admin/destinations/' + encodeURIComponent(d._originalSlug || d.slug);
@@ -199,7 +206,15 @@
       removeFavorite: function (slug) { return API.user._req('DELETE', '/api/me/favorites/' + encodeURIComponent(slug)); },
       trips: function () { return API.user._req('GET', '/api/me/trips'); },
       addTrip: function (plan) { return API.user._req('POST', '/api/me/trips', { plan: plan }); },
-      deleteTrip: function (id) { return API.user._req('DELETE', '/api/me/trips/' + encodeURIComponent(id)); }
+      deleteTrip: function (id) { return API.user._req('DELETE', '/api/me/trips/' + encodeURIComponent(id)); },
+      bookings: function () { return API.user._req('GET', '/api/me/bookings'); },
+      book: function (data) { return API.user._req('POST', '/api/me/bookings', data); },
+      cancelBooking: function (id) { return API.user._req('POST', '/api/me/bookings/' + encodeURIComponent(id) + '/cancel'); }
+    },
+
+    // Price + date checks for a route (no account needed)
+    bookingQuote: function (plan, startDate, adults, children) {
+      return fetchJSON('/api/bookings/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: plan, startDate: startDate, adults: adults, children: children }) });
     },
 
     // ----- browser storage for visitors -----

@@ -31,6 +31,7 @@ router.post('/login', wrap(async (req, res) => {
 }));
 
 router.use(auth.requireAdmin);
+router.use('/bookings', require('./bookings').adminRouter);
 
 // POST /api/admin/destinations
 router.post('/destinations', wrap(async (req, res) => {

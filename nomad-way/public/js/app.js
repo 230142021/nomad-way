@@ -269,7 +269,7 @@
       '<div><h4>' + esc(t('footer.explore')) + '</h4><ul><li><a href="#/explore">' + esc(t('nav.explore')) + '</a></li><li><a href="#/map">' + esc(t('nav.map')) + '</a></li><li><a href="#/planner">' + esc(t('nav.planner')) + '</a></li><li><a href="#/favorites">' + esc(t('nav.favorites')) + '</a></li></ul></div>' +
       '<div><h4>' + esc(t('footer.info')) + '</h4><ul><li><a href="#/guide">' + esc(t('nav.guide')) + '</a></li><li><a href="#/about">' + esc(t('nav.about')) + '</a></li><li><a href="#/contact">' + esc(t('nav.contact')) + '</a></li><li><a href="#/admin">' + esc(t('nav.admin')) + '</a></li></ul></div>' +
       '<div><h4>' + esc(t('nav.explore')) + '</h4><ul>' + CATS.map(function (c) { return '<li><a href="#/explore?category=' + c + '">' + esc(t('categories.' + c)) + '</a></li>'; }).join('') + '</ul></div>' +
-      '</div><div class="footer__bottom"><span>© ' + new Date().getFullYear() + ' Nomad Way. ' + esc(t('footer.rights')) + '</span><span>' + esc(t('footer.photos')) + '</span></div></div>';
+      '</div><div class="footer__bottom"><span>© ' + new Date().getFullYear() + ' Nomad Way. ' + esc(t('footer.rights')) + ' · <a href="/privacy.html">' + esc(t('footer.privacy')) + '</a> · <a href="/terms.html">' + esc(t('footer.terms')) + '</a></span><span>' + esc(t('footer.photos')) + '</span></div></div>';
   }
   function pageHero(title, text, seed, scene, variant, extra) {
     return '<section class="page-hero"><div class="page-hero__bg">' + art(seed, scene, variant || 0, { uid: 'ph' }, 1600, true) + '</div>' +
@@ -534,13 +534,28 @@
     var out = document.getElementById('planOut');
     var timeline = plan.days.map(function (day) {
       var d = bySlug(day.slug); if (!d) return '';
-      var head = day.kind === 'start' ? t('planner.start') : day.kind === 'arrive' ? t('planner.arrive') : day.kind === 'free' ? t('planner.free') : t('planner.explore');
-      var from = day.travel ? bySlug(day.travel.from) : null;
-      var drive = day.travel ? '<div class="drive">' + I.car + esc(t('planner.drive', { km: day.travel.km, h: day.travel.hours, from: from ? loc(from.name) : '' })) + '</div>' : '';
-      var body = day.kind === 'free' ? '<p>' + esc(t('planner.freeText')) + '</p>' :
-        '<div class="chips" style="margin-top:6px">' + day.activities.map(function (a) { return '<span class="chip chip--blue">' + esc(t('activities.' + a)) + '</span>'; }).join('') + '</div>' +
-        (day.kind !== 'explore' ? '<p>' + esc(loc(d.short)) + '</p>' : '');
-      return '<li class="' + day.kind + '"><span class="dot">' + day.day + '</span><div class="day-card">' + drive +
+      var head = t('planner.' + (['start', 'arrive', 'explore', 'free', 'daytrip', 'transit', 'return'].indexOf(day.kind) !== -1 ? day.kind : 'explore'));
+      var tr = day.travel, from = tr ? bySlug(tr.from) : null, fromName = from ? loc(from.name) : '';
+      var drive = '';
+      if (tr) {
+        var key = tr.daytrip ? 'planner.daytripDrive' : tr.continued ? 'planner.driveContinued' : 'planner.drive';
+        drive = '<div class="drive">' + I.car + esc(t(key, { km: tr.km, h: tr.hours, from: fromName })) + '</div>';
+        if (tr.via && tr.via.length) {
+          drive += '<div class="drive drive--via">' + esc(t('planner.via', { places: tr.via.map(function (v) { var x = bySlug(v); return x ? loc(x.name) : v; }).join(', ') })) + '</div>';
+        }
+      }
+      var chips = (day.activities || []).length ? '<div class="chips" style="margin-top:6px">' + day.activities.map(function (a) { return '<span class="chip chip--blue">' + esc(t('activities.' + a)) + '</span>'; }).join('') + '</div>' : '';
+      var body;
+      if (day.kind === 'free') body = '<p>' + esc(t('planner.freeText')) + '</p>';
+      else if (day.kind === 'transit') body = '<p>' + esc(t('planner.transitText')) + '</p>';
+      else if (day.kind === 'return') body = '<p>' + esc(t(tr ? 'planner.returnText' : 'planner.departText')) + '</p>';
+      else if (day.kind === 'daytrip') body = chips + '<p>' + esc(loc(d.short)) + ' ' + esc(t('planner.daytripText')) + '</p>';
+      else body = chips + (day.kind !== 'explore' ? '<p>' + esc(loc(d.short)) + '</p>' : '');
+      if (day.back) {
+        var to = bySlug(day.back.to);
+        body += '<div class="drive drive--back">' + I.car + esc(t('planner.back', { to: to ? loc(to.name) : day.back.to, km: day.back.km, h: day.back.hours })) + '</div>';
+      }
+      return '<li class="' + esc(day.kind) + '"><span class="dot">' + day.day + '</span><div class="day-card">' + drive +
         '<h4>' + esc(t('planner.day', { n: day.day })) + ' — ' + esc(head) + ' <a href="#/destination/' + esc(d.slug) + '">' + esc(loc(d.name)) + '</a></h4>' + body + '</div></li>';
     }).join('');
     out.innerHTML = '<div class="plan-result">' +
@@ -548,7 +563,7 @@
       '<div class="plan-summary"><div><span class="eyebrow" style="color:#a9dcf0">' + esc(t('planner.result')) + '</span><h2>' + esc(loc(plan.template.title)) + '</h2><p style="margin:0;opacity:.9">' + esc(loc(plan.template.summary)) + '</p>' +
       '<div class="stats"><span>' + esc(t('planner.days', { n: plan.totalDays })) + '</span><span>' + esc(t('planner.stops', { n: plan.stops.length })) + '</span><span>' + esc(t('planner.km', { n: plan.totalKm })) + '</span><span>' + esc(t('seasons.' + plan.input.season)) + '</span><span>' + esc(t('planner.styles.' + plan.input.style)) + '</span></div>' +
       '<p style="margin:12px 0 0;font-size:.85rem;opacity:.8">' + esc(t('planner.seasonNote', { season: t('seasons.' + plan.input.season).toLowerCase() })) + '</p></div>' +
-      '<div class="actions"><button class="btn btn--light" id="saveRoute">' + esc(t('planner.saveRoute')) + '</button><button class="btn btn--outline-light" id="exportPdf">' + esc(t('planner.exportPdf')) + '</button><a class="btn btn--outline-light" id="shareTg" target="_blank" rel="noopener" href="' + esc(tgShareUrl(plan)) + '">' + I.tg.replace('<svg', '<svg width="18" height="18"') + esc(t('planner.shareTg')) + '</a></div></div>' +
+      '<div class="actions">' + (API.user.available() ? '<button class="btn btn--light" id="bookTour">' + esc(t('planner.book')) + '</button><button class="btn btn--outline-light" id="saveRoute">' : '<button class="btn btn--light" id="saveRoute">') + esc(t('planner.saveRoute')) + '</button><button class="btn btn--outline-light" id="exportPdf">' + esc(t('planner.exportPdf')) + '</button><a class="btn btn--outline-light" id="shareTg" target="_blank" rel="noopener" href="' + esc(tgShareUrl(plan)) + '">' + I.tg.replace('<svg', '<svg width="18" height="18"') + esc(t('planner.shareTg')) + '</a></div></div>' +
       '<ol class="timeline">' + timeline + '</ol><div class="plan-map" id="planMap"></div></div>';
     destroyMaps();
     var mapEl = document.getElementById('planMap');
@@ -559,6 +574,8 @@
         var d = bySlug(s.slug); if (!d) return;
         L.marker([s.lat, s.lng], { icon: markerIcon('num', i + 1) }).addTo(m).bindPopup(popupHTML(d));
       });
+      var hubD = plan.back ? bySlug(plan.back.to) : null;
+      if (hubD) pts = pts.concat([[hubD.lat, hubD.lng]]);
       if (pts.length > 1) { L.polyline(pts, { color: '#3282A6', weight: 4, opacity: .85, dashArray: '8 8' }).addTo(m); m.fitBounds(pts, { padding: [40, 40] }); }
       else if (pts.length) m.setView(pts[0], 9);
     } else {
@@ -576,6 +593,8 @@
       renderSaved();
     };
     document.getElementById('exportPdf').onclick = function () { window.print(); };
+    var bookBtn = document.getElementById('bookTour');
+    if (bookBtn) bookBtn.onclick = function () { S.bookingForm = null; goBook(plan); };
     out.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   function tgShareUrl(plan) {
@@ -614,13 +633,16 @@
     el.innerHTML = saved.length ? saved.map(function (s) {
       var p = s.plan;
       return '<div class="saved-route"><div><b>' + esc(loc(p.template.title)) + '</b><small>' + esc(t('planner.days', { n: p.totalDays })) + ' · ' + esc(t('seasons.' + p.input.season)) + ' · ' + esc(t('planner.styles.' + p.input.style)) + ' · ' + new Date(p.createdAt).toLocaleDateString(S.lang) + '</small></div>' +
-        '<div style="display:flex;gap:8px"><button class="btn btn--ghost btn--sm" data-open-route="' + s.id + '">' + esc(t('planner.open')) + '</button><button class="btn btn--sm" style="background:var(--sand)" data-del-route="' + s.id + '">' + esc(t('planner.delete')) + '</button></div></div>';
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' + (API.user.available() ? '<button class="btn btn--primary btn--sm" data-book-route="' + s.id + '">' + esc(t('planner.book')) + '</button>' : '') + '<button class="btn btn--ghost btn--sm" data-open-route="' + s.id + '">' + esc(t('planner.open')) + '</button><button class="btn btn--sm" style="background:var(--sand)" data-del-route="' + s.id + '">' + esc(t('planner.delete')) + '</button></div></div>';
     }).join('') : '<p style="color:var(--muted)">' + esc(t('planner.noSaved')) + '</p>';
     el.querySelectorAll('[data-open-route]').forEach(function (b) {
       b.onclick = function () { var s = saved.filter(function (x) { return String(x.id) === b.dataset.openRoute; })[0]; if (s) renderPlan(s.plan); };
     });
     el.querySelectorAll('[data-del-route]').forEach(function (b) {
       b.onclick = function () { b.disabled = true; onDelete(b.dataset.delRoute); };
+    });
+    el.querySelectorAll('[data-book-route]').forEach(function (b) {
+      b.onclick = function () { var s = saved.filter(function (x) { return String(x.id) === b.dataset.bookRoute; })[0]; if (s) { S.bookingForm = null; goBook(s.plan); } };
     });
   }
   function bindPlanner() {
@@ -986,6 +1008,7 @@
       (u.hasPassword ? field('acc-cur', t('auth.currentPassword'), 'name="current" type="password" autocomplete="current-password" required') : '') +
       field('acc-new', t('auth.newPassword'), 'name="next" type="password" autocomplete="new-password" minlength="8" required', t('auth.passwordHint')) +
       '<button class="btn btn--primary btn--sm" type="submit">' + esc(t('account.save')) + '</button></form></div>' +
+      '<div class="panel full"><h3>' + esc(t('booking.my')) + '</h3><div id="accBookings" class="booking-list"><p style="color:var(--muted)">' + esc(t('common.loading')) + '</p></div></div>' +
       '<div class="panel full"><div class="panel-head"><h3>' + esc(t('account.favorites')) + '</h3><span class="mode-pill">' + esc(t('account.favCount', { n: favs.length })) + '</span></div>' +
       (favs.length ? '<div class="chips" style="margin-bottom:14px">' + favs.map(function (d) { return '<a class="chip" href="#/destination/' + esc(d.slug) + '">' + esc(loc(d.name)) + '</a>'; }).join('') + '</div>' : '<p style="color:var(--muted)">' + esc(t('favorites.empty')) + '</p>') +
       '<a class="btn btn--ghost btn--sm" href="#/favorites">' + esc(t('account.openFavorites')) + '</a></div>' +
@@ -1025,6 +1048,222 @@
         .catch(function (err) { busy(pf, false); userFail(err); });
     });
     loadAccountTrips();
+    loadAccountBookings();
+  }
+
+  // ---------- Tour booking ----------
+  var SEASON_MONTHS = { spring: [3, 4, 5], summer: [6, 7, 8], autumn: [9, 10, 11], winter: [12, 1, 2] };
+  var MIN_DAYS_AHEAD = 3;
+  function ymdLocal(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function addDaysYmd(ymd, n) { var d = new Date(ymd + 'T12:00:00'); d.setDate(d.getDate() + n); return ymdLocal(d); }
+  function earliestStart() { return addDaysYmd(ymdLocal(new Date()), MIN_DAYS_AHEAD); }
+  // First date from the earliest possible start that falls into the route's season
+  function suggestStart(season) {
+    var d = earliestStart(), months = SEASON_MONTHS[season] || [];
+    for (var i = 0; i < 400; i++) { if (months.indexOf(Number(d.slice(5, 7))) !== -1) return d; d = addDaysYmd(d, 1); }
+    return earliestStart();
+  }
+  function fmtDate(ymd) { return ymd ? new Date(ymd + 'T12:00:00').toLocaleDateString(S.lang, { day: 'numeric', month: 'long', year: 'numeric' }) : '—'; }
+  function money(n, cur) { return Number(n || 0).toLocaleString(S.lang === 'ru' ? 'ru-RU' : 'en-US') + ' ' + (cur === 'KGS' ? (S.lang === 'ru' ? 'сом' : 'KGS') : (cur || '')); }
+  function seasonWord(s) { return t('seasons.' + s).toLowerCase(); }
+
+  function setBookingPlan(plan) {
+    S.bookingPlan = plan;
+    try { sessionStorage.setItem('nw_booking_plan', JSON.stringify(plan)); } catch (e) { /* storage may be unavailable */ }
+  }
+  function getBookingPlan() {
+    if (S.bookingPlan) return S.bookingPlan;
+    try { var p = JSON.parse(sessionStorage.getItem('nw_booking_plan') || 'null'); if (p && p.days) S.bookingPlan = p; } catch (e) { /* ignore */ }
+    return S.bookingPlan || null;
+  }
+  function bookingError(err) {
+    var e = err && err.code ? err : null, d = (err && err.data) || err || {};
+    var code = e ? e.code : null;
+    if (code && get(S.dict, 'booking.errors.' + code) != null) {
+      return t('booking.errors.' + code, {
+        earliest: d.earliest ? fmtDate(d.earliest) : '',
+        routeSeason: d.routeSeason ? seasonWord(d.routeSeason) : '',
+        dateSeason: d.dateSeason ? seasonWord(d.dateSeason) : ''
+      });
+    }
+    return authError(err);
+  }
+  function goBook(plan) { setBookingPlan(plan); go('#/booking'); }
+
+  function pageBooking() {
+    var plan = getBookingPlan();
+    var hero = pageHero(t('booking.title'), t('booking.text'), 'planner-hero', 'mountain', 1);
+    if (!plan) {
+      return '<div class="page">' + hero + '<div class="container" style="margin:40px auto 80px"><div class="panel" style="text-align:center"><p>' + esc(t('booking.noPlan')) + '</p>' +
+        '<a class="btn btn--primary" href="#/planner">' + esc(t('booking.toPlanner')) + '</a></div></div></div>';
+    }
+    var f = S.bookingForm || {};
+    var u = API.user.info || {};
+    var visited = [], last = null;
+    plan.days.forEach(function (day) { if (day.slug !== last && day.kind !== 'return') { var d = bySlug(day.slug); if (d) visited.push(loc(d.name)); } last = day.slug; });
+    var side = '<aside class="booking-side"><div class="panel">' +
+      '<span class="eyebrow">' + esc(t('booking.route')) + '</span><h3 style="margin:4px 0 6px">' + esc(loc(plan.template.title)) + '</h3>' +
+      '<div class="chips" style="margin-bottom:10px"><span class="chip">' + esc(t('planner.days', { n: plan.totalDays })) + '</span><span class="chip">' + esc(t('seasons.' + plan.input.season)) + '</span><span class="chip">' + esc(t('planner.styles.' + plan.input.style)) + '</span><span class="chip">' + esc(t('planner.km', { n: plan.totalKm })) + '</span></div>' +
+      '<p class="booking-places">' + visited.map(esc).join(' → ') + '</p>' +
+      '<div id="bookPrice" class="price-box"><p style="color:var(--muted)">' + esc(t('common.loading')) + '</p></div></div></aside>';
+    var form;
+    if (!API.user.isLoggedIn()) {
+      form = '<div class="panel booking-form"><p>' + esc(t('booking.loginFirst')) + '</p><div style="display:flex;gap:10px;flex-wrap:wrap">' +
+        '<a class="btn btn--primary" href="#/login" data-after="#/booking">' + esc(t('auth.login')) + '</a><a class="btn btn--ghost" href="#/register" data-after="#/booking">' + esc(t('auth.register')) + '</a></div></div>';
+    } else {
+      var start = f.startDate || suggestStart(plan.input.season);
+      form = '<form class="panel booking-form" id="bookForm" novalidate>' +
+        '<h3>' + esc(t('booking.dates')) + '</h3><div class="grid-2">' +
+        '<div class="field"><label for="b-start">' + esc(t('booking.startDate')) + '</label><input class="input" type="date" id="b-start" name="startDate" min="' + earliestStart() + '" value="' + esc(start) + '" required></div>' +
+        '<div class="field"><label>' + esc(t('booking.endDate')) + '</label><div class="input input--readonly" id="b-end">—</div></div></div>' +
+        '<p class="field-hint" style="margin-top:-6px">' + esc(t('booking.seasonHint', { season: seasonWord(plan.input.season), months: t('booking.months.' + plan.input.season) })) + '</p>' +
+        '<h3>' + esc(t('booking.people')) + '</h3><div class="grid-2">' +
+        '<div class="field"><label for="b-adults">' + esc(t('booking.adults')) + '</label><input class="input" type="number" id="b-adults" name="adults" min="1" max="20" value="' + esc(f.adults || 2) + '" required></div>' +
+        '<div class="field"><label for="b-children">' + esc(t('booking.children')) + '</label><input class="input" type="number" id="b-children" name="children" min="0" max="20" value="' + esc(f.children == null ? 0 : f.children) + '"></div></div>' +
+        '<h3>' + esc(t('booking.contacts')) + '</h3><div class="grid-2">' +
+        field('b-name', t('auth.name'), 'name="name" maxlength="100" required value="' + esc(f.name || u.name || '') + '"') +
+        field('b-phone', t('booking.phone'), 'name="phone" type="tel" autocomplete="tel" maxlength="30" placeholder="+996 555 123 456" required value="' + esc(f.phone || '') + '"') + '</div>' +
+        field('b-email', t('auth.email'), 'name="email" type="email" maxlength="150" required value="' + esc(f.email || u.email || '') + '"') +
+        '<div class="field"><label for="b-comment">' + esc(t('booking.comment')) + '</label><textarea class="input" id="b-comment" name="comment" rows="3" maxlength="1000" placeholder="' + esc(t('booking.commentPh')) + '">' + esc(f.comment || '') + '</textarea></div>' +
+        '<div id="bookErr"></div>' +
+        '<button class="btn btn--primary" type="submit" style="width:100%;padding:15px">' + esc(t('booking.submit')) + ' ' + I.arrowR + '</button></form>';
+    }
+    return '<div class="page">' + hero + '<div class="container booking-wrap">' + form + side + '</div></div>';
+  }
+
+  function renderPrice(r) {
+    var box = document.getElementById('bookPrice'); if (!box) return;
+    var q = r && r.quote;
+    if (!q) { box.innerHTML = ''; return; }
+    var b = q.breakdown;
+    box.innerHTML = '<h4>' + esc(t('booking.price')) + '</h4>' +
+      (q.endDate ? '<p class="price-dates">' + esc(fmtDate(q.startDate)) + ' — ' + esc(fmtDate(q.endDate)) + ' · ' + esc(t('booking.nightsDays', { days: q.days, nights: q.nights })) + '</p>' : '') +
+      '<div class="price-row"><span>' + esc(t('booking.priceStay')) + '<small>' + esc(t('booking.adults')) + ': ' + q.adults + (q.children ? ' · ' + esc(t('booking.children')) + ': ' + q.children : '') + ' · ' + esc(t('booking.perDay', { rate: money(b.dayRate, q.currency), n: q.days })) + '</small></span><b>' + esc(money(b.stay, q.currency)) + '</b></div>' +
+      '<div class="price-row"><span>' + esc(t('booking.priceTransport')) + '<small>' + esc(t('booking.kmLine', { km: b.km, rate: b.kmRate, v: q.vehicles })) + '</small></span><b>' + esc(money(b.transport, q.currency)) + '</b></div>' +
+      '<div class="price-row price-total"><span>' + esc(t('booking.priceTotal')) + '</span><b>' + esc(money(q.total, q.currency)) + '</b></div>' +
+      '<p class="field-hint" style="margin:8px 0 0">' + esc(t('booking.priceNote')) + '</p>';
+  }
+
+  function bindBooking() {
+    var plan = getBookingPlan(); if (!plan) return;
+    document.querySelectorAll('[data-after]').forEach(function (a) { a.addEventListener('click', function () { S.afterLogin = a.dataset.after; }); });
+    var f = document.getElementById('bookForm');
+    if (!f) { API.bookingQuote(plan, '', 2, 0).then(renderPrice).catch(function () {}); return; }
+    var errBox = document.getElementById('bookErr'), timer = null, seq = 0;
+    function values() {
+      return { startDate: f.startDate.value, adults: parseInt(f.adults.value, 10), children: parseInt(f.children.value || '0', 10), name: f.name.value.trim(), phone: f.phone.value.trim(), email: f.email.value.trim(), comment: f.comment.value.trim() };
+    }
+    function showErrors(list) {
+      if (!list || !list.length) { errBox.innerHTML = ''; return; }
+      errBox.innerHTML = list.map(function (e) {
+        var extra = e.code === 'SEASON_MISMATCH' ? ' <button class="btn btn--ghost btn--sm" type="button" data-rebuild="' + esc(e.dateSeason) + '" style="margin-top:8px">' + esc(t('booking.rebuild', { season: seasonWord(e.dateSeason) })) + '</button>' : '';
+        return '<div class="alert alert--err">' + esc(bookingError({ code: e.code, data: e })) + extra + '</div>';
+      }).join('');
+      errBox.querySelectorAll('[data-rebuild]').forEach(function (b) {
+        b.onclick = function () {
+          b.disabled = true;
+          API.planner(Object.assign({}, plan.input, { season: b.dataset.rebuild })).then(function (np) {
+            S.bookingForm = values(); setBookingPlan(np); toast(t('booking.rebuilt')); render();
+          }).catch(function (err) { b.disabled = false; toast(bookingError(err)); });
+        };
+      });
+    }
+    function update() {
+      var v = values(); S.bookingForm = v;
+      var my = ++seq;
+      API.bookingQuote(plan, v.startDate, v.adults || 0, isNaN(v.children) ? 0 : v.children).then(function (r) {
+        if (my !== seq) return;
+        renderPrice(r);
+        document.getElementById('b-end').textContent = r.quote && r.quote.endDate ? fmtDate(r.quote.endDate) : '—';
+        showErrors(v.startDate ? r.errors : r.errors.filter(function (e) { return e.field !== 'startDate'; }));
+      }).catch(function () {});
+    }
+    f.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(update, 250); });
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var v = values();
+      if (!v.startDate) { showErrors([{ code: 'INVALID_DATE' }]); return; }
+      if (!v.name || !v.phone || !v.email) { errBox.innerHTML = '<div class="alert alert--err">' + esc(t('auth.errors.required')) + '</div>'; return; }
+      busy(f, true);
+      API.user.book({ plan: plan, startDate: v.startDate, adults: v.adults, children: v.children || 0, name: v.name, phone: v.phone, email: v.email, comment: v.comment, lang: S.lang })
+        .then(function (b) {
+          toast(t('booking.sent', { id: b.id }));
+          S.bookingForm = null; S.bookingPlan = null;
+          try { sessionStorage.removeItem('nw_booking_plan'); } catch (e2) { /* ignore */ }
+          go('#/account');
+        })
+        .catch(function (err) {
+          busy(f, false);
+          if (err && err.status === 401) { S.afterLogin = '#/booking'; sessionExpired(); return; }
+          var list = err && err.data && err.data.fields;
+          if (list && list.length) showErrors(list); else errBox.innerHTML = '<div class="alert alert--err">' + esc(bookingError(err)) + '</div>';
+        });
+    });
+    update();
+  }
+
+  function bookingCard(b) {
+    var p = b.plan || {};
+    return '<div class="booking-card status-' + esc(b.status) + '"><div class="booking-card__main">' +
+      '<div class="booking-card__head"><b>' + esc(loc(b.title)) + '</b><span class="status-pill status-pill--' + esc(b.status) + '">' + esc(t('booking.status.' + b.status)) + '</span></div>' +
+      '<small>' + esc(t('booking.number', { id: b.id })) + ' · ' + esc(fmtDate(b.startDate)) + ' — ' + esc(fmtDate(b.endDate)) + ' · ' + esc(t('planner.days', { n: p.totalDays || '' })) + '</small>' +
+      '<small>' + esc(t('booking.adults')) + ': ' + b.adults + (b.children ? ' · ' + esc(t('booking.children')) + ': ' + b.children : '') + ' · <b>' + esc(money(b.price, b.currency)) + '</b></small>' +
+      (b.adminNote ? '<div class="alert alert--info" style="margin:8px 0 0">' + esc(t('booking.note')) + ': ' + esc(b.adminNote) + '</div>' : '') + '</div>' +
+      '<div class="booking-card__actions"><button class="btn btn--ghost btn--sm" data-open-booking="' + b.id + '">' + esc(t('planner.open')) + '</button>' +
+      (b.canCancel ? '<button class="btn btn--sm" style="background:var(--sand)" data-cancel-booking="' + b.id + '">' + esc(t('booking.cancel')) + '</button>' : '') + '</div></div>';
+  }
+  function loadAccountBookings() {
+    var box = document.getElementById('accBookings'); if (!box) return;
+    API.user.bookings().then(function (list) {
+      if (!list.length) { box.innerHTML = '<p style="color:var(--muted);margin:0">' + esc(t('booking.none')) + '</p>'; return; }
+      box.innerHTML = list.map(bookingCard).join('');
+      box.querySelectorAll('[data-open-booking]').forEach(function (btn) {
+        btn.onclick = function () { var b = list.filter(function (x) { return String(x.id) === btn.dataset.openBooking; })[0]; if (b) { S.lastPlan = b.plan; location.hash = '#/planner'; } };
+      });
+      box.querySelectorAll('[data-cancel-booking]').forEach(function (btn) {
+        btn.onclick = function () {
+          askConfirm(t('booking.confirmCancel')).then(function (ok) {
+            if (!ok) return;
+            btn.disabled = true;
+            return API.user.cancelBooking(btn.dataset.cancelBooking).then(function () { toast(t('booking.cancelled')); loadAccountBookings(); });
+          }).catch(function (err) { btn.disabled = false; if (err && err.status === 401) sessionExpired(); else toast(bookingError(err)); });
+        };
+      });
+    }).catch(userFail);
+  }
+
+  // Admin: allowed status changes (the server checks them too)
+  var ADMIN_NEXT = { pending: ['confirmed', 'rejected', 'cancelled'], confirmed: ['completed', 'cancelled'], rejected: [], cancelled: [], completed: [] };
+  function renderAdminBookings(body) {
+    ADM.bookingFilter = ADM.bookingFilter || '';
+    API.admin.bookings(ADM.bookingFilter).then(function (list) {
+      var statuses = ['pending', 'confirmed', 'rejected', 'cancelled', 'completed'];
+      body.innerHTML = '<div class="panel"><div class="panel-head"><h3>' + esc(t('admin.bookings')) + ' (' + list.length + ')</h3>' +
+        '<select class="input" id="bkFilter" style="max-width:220px"><option value="">' + esc(t('admin.allStatuses')) + '</option>' +
+        statuses.map(function (s) { return '<option value="' + s + '"' + (ADM.bookingFilter === s ? ' selected' : '') + '>' + esc(t('booking.status.' + s)) + '</option>'; }).join('') + '</select></div>' +
+        (list.length ? '<div class="table-scroll"><table class="table"><thead><tr><th>№</th><th>' + esc(t('admin.trip')) + '</th><th>' + esc(t('admin.client')) + '</th><th>' + esc(t('admin.people')) + '</th><th>' + esc(t('admin.price')) + '</th><th>' + esc(t('admin.status')) + '</th></tr></thead><tbody>' +
+          list.map(function (b) {
+            var next = ADMIN_NEXT[b.status] || [];
+            return '<tr><td>' + b.id + '<br><small style="color:var(--muted)">' + esc(new Date(b.createdAt).toLocaleDateString(S.lang)) + '</small></td>' +
+              '<td><b>' + esc(loc(b.title)) + '</b><br><small>' + esc(fmtDate(b.startDate)) + ' — ' + esc(fmtDate(b.endDate)) + '</small>' + (b.comment ? '<br><small style="color:var(--muted)">💬 ' + esc(b.comment) + '</small>' : '') + '</td>' +
+              '<td><b>' + esc(b.name) + '</b><br><small><a href="tel:' + esc(b.phone.replace(/[^\d+]/g, '')) + '">' + esc(b.phone) + '</a><br>' + esc(b.email) + '</small></td>' +
+              '<td>' + b.adults + (b.children ? ' + ' + b.children : '') + '</td><td style="white-space:nowrap">' + esc(money(b.price, b.currency)) + '</td>' +
+              '<td style="min-width:220px"><span class="status-pill status-pill--' + esc(b.status) + '">' + esc(t('booking.status.' + b.status)) + '</span>' +
+              (next.length ? '<div class="bk-edit"><select class="input" data-bk-status="' + b.id + '"><option value="">—</option>' + next.map(function (s) { return '<option value="' + s + '">' + esc(t('booking.status.' + s)) + '</option>'; }).join('') + '</select>' : '<div class="bk-edit">') +
+              '<textarea class="input" rows="2" data-bk-note="' + b.id + '" placeholder="' + esc(t('admin.adminNote')) + '">' + esc(b.adminNote || '') + '</textarea>' +
+              '<button class="btn btn--primary btn--sm" data-bk-save="' + b.id + '">' + esc(t('admin.apply')) + '</button></div></td></tr>';
+          }).join('') + '</tbody></table></div>' : '<p style="color:var(--muted)">' + esc(t('admin.noBookings')) + '</p>') + '</div>';
+      document.getElementById('bkFilter').onchange = function () { ADM.bookingFilter = this.value; renderAdminBookings(body); };
+      body.querySelectorAll('[data-bk-save]').forEach(function (btn) {
+        btn.onclick = function () {
+          var id = btn.dataset.bkSave, sel = body.querySelector('[data-bk-status="' + id + '"]'), note = body.querySelector('[data-bk-note="' + id + '"]');
+          var fields = { adminNote: note.value, lang: S.lang };
+          if (sel && sel.value) fields.status = sel.value;
+          btn.disabled = true;
+          API.admin.updateBooking(id, fields).then(function () { toast(t('admin.saved')); renderAdminBookings(body); }).catch(function (err) { btn.disabled = false; adminFail(err); });
+        };
+      });
+    }).catch(adminFail);
   }
 
   // ---------- Admin ----------
@@ -1042,7 +1281,7 @@
       '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="mode-pill">' + esc(t('admin.mode')) + ': ' + esc(API.mode === 'server' ? t('admin.modeServer') : t('admin.modeLocal')) + '</span>' +
       (API.mode === 'local' ? '<button class="btn btn--sm" style="background:#fff" id="resetDemo">' + esc(t('admin.resetDemo')) + '</button>' : '') +
       '<button class="btn btn--ghost btn--sm" id="logout">' + esc(t('admin.logout')) + '</button></div></div>' +
-      '<div class="tabs">' + ['dashboard', 'destinations', 'routes', 'messages'].map(function (k) { return '<button data-tab="' + k + '" class="' + (ADM.tab === k ? 'active' : '') + '">' + esc(t('admin.' + k)) + '</button>'; }).join('') + '</div>' +
+      '<div class="tabs">' + (API.mode === 'server' ? ['dashboard', 'bookings', 'destinations', 'routes', 'messages'] : ['dashboard', 'destinations', 'routes', 'messages']).map(function (k) { return '<button data-tab="' + k + '" class="' + (ADM.tab === k ? 'active' : '') + '">' + esc(t('admin.' + k)) + '</button>'; }).join('') + '</div>' +
       '<div id="adminBody"><p>' + esc(t('common.loading')) + '</p></div></div></div>';
   }
   function bindAdmin() {
@@ -1068,14 +1307,18 @@
   function renderAdminTab() {
     var body = document.getElementById('adminBody');
     if (ADM.tab === 'dashboard') {
-      API.admin.messages().then(function (msgs) {
+      Promise.all([API.admin.messages(), API.admin.bookings('pending')]).then(function (res) {
+        var msgs = res[0], pend = res[1];
         body.innerHTML = '<div class="stat-cards">' +
+          (API.mode === 'server' ? '<div class="stat-card"><b>' + pend.length + '</b><span>' + esc(t('admin.bookingsCount')) + '</span></div>' : '') +
           '<div class="stat-card"><b>' + S.destinations.length + '</b><span>' + esc(t('admin.total')) + '</span></div>' +
           '<div class="stat-card"><b>' + S.destinations.filter(function (d) { return d.featured; }).length + '</b><span>' + esc(t('admin.featuredCount')) + '</span></div>' +
           '<div class="stat-card"><b>' + (S.routes || []).length + '</b><span>' + esc(t('admin.routesCount')) + '</span></div>' +
           '<div class="stat-card"><b>' + msgs.length + '</b><span>' + esc(t('admin.messagesCount')) + '</span></div></div>' +
           '<div class="panel"><h3>' + esc(t('admin.messages')) + '</h3>' + messagesTable(msgs.slice(0, 5)) + '</div>';
       }).catch(adminFail);
+    } else if (ADM.tab === 'bookings') {
+      renderAdminBookings(body);
     } else if (ADM.tab === 'messages') {
       API.admin.messages().then(function (msgs) { body.innerHTML = '<div class="panel">' + messagesTable(msgs) + '</div>'; }).catch(adminFail);
     } else if (ADM.tab === 'routes') {
@@ -1180,9 +1423,10 @@
     '/register': [pageRegister, bindRegister, 'account'],
     '/verify': [pageVerify, bindVerify, 'account'],
     '/forgot': [pageForgot, bindForgot, 'account'],
-    '/account': [pageAccount, bindAccount, 'account']
+    '/account': [pageAccount, bindAccount, 'account'],
+    '/booking': [pageBooking, bindBooking, 'booking']
   };
-  var ACCOUNT_PAGES = ['/login', '/register', '/verify', '/forgot', '/account'];
+  var ACCOUNT_PAGES = ['/login', '/register', '/verify', '/forgot', '/account', '/booking'];
   var lastPath = null;
   function render() {
     var h = parseHash();

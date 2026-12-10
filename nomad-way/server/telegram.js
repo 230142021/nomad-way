@@ -33,4 +33,23 @@ function contactMessage(m) {
   ].filter(x => x !== null).join('\n');
 }
 
-module.exports = { enabled, send, contactMessage };
+const STATUS_RU = { pending: 'новая', confirmed: 'подтверждена', rejected: 'отклонена', cancelled: 'отменена', completed: 'завершена' };
+function bookingMessage(b, kind) {
+  const title = (b.title && (b.title.ru || b.title.en)) || b.template_id;
+  const head = kind === 'cancelled' ? '<b>❌ Клиент отменил бронирование</b>' : '<b>🧳 Новое бронирование тура</b>';
+  return [
+    head,
+    '',
+    `<b>№${b.id}</b> · ${esc(title)}`,
+    `<b>Даты:</b> ${esc(b.start_date)} — ${esc(b.end_date)} (${b.plan && b.plan.totalDays} дн.)`,
+    `<b>Туристы:</b> взрослых ${b.adults}${b.children ? ', детей ' + b.children : ''}`,
+    `<b>Стоимость:</b> ${Number(b.price).toLocaleString('ru-RU')} ${esc(b.currency)}`,
+    `<b>Имя:</b> ${esc(b.name)}`,
+    `<b>Телефон:</b> ${esc(b.phone)}`,
+    `<b>Email:</b> ${esc(b.email)}`,
+    b.comment ? `<b>Комментарий:</b> ${esc(b.comment)}` : null,
+    `<b>Статус:</b> ${STATUS_RU[b.status] || b.status}`
+  ].filter(x => x !== null).join('\n');
+}
+
+module.exports = { enabled, send, contactMessage, bookingMessage };

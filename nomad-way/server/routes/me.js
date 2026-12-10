@@ -77,6 +77,9 @@ router.delete('/favorites/:slug', wrap(async (req, res) => {
   res.json(await store.listFavorites(req.user.id));
 }));
 
+// ----- tour bookings -----
+router.use('/bookings', require('./bookings').userRouter);
+
 // ----- saved trips (results of the Trip Planner) -----
 router.get('/trips', wrap(async (req, res) => {
   res.json(await store.listTrips(req.user.id));

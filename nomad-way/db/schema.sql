@@ -97,3 +97,29 @@ CREATE TABLE IF NOT EXISTS user_trips (
   created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_user_trips_user ON user_trips (user_id, created_at DESC);
+
+-- ---------- Tour bookings (added in v1.3) ----------
+CREATE TABLE IF NOT EXISTS bookings (
+  id           SERIAL PRIMARY KEY,
+  user_id      INTEGER      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  template_id  VARCHAR(80)  NOT NULL,
+  title        JSONB        NOT NULL,                 -- { en, ru } title of the route
+  plan         JSONB        NOT NULL,                 -- route rebuilt by the server from the planner answers
+  start_date   DATE         NOT NULL,
+  end_date     DATE         NOT NULL,
+  adults       INTEGER      NOT NULL CHECK (adults BETWEEN 1 AND 20),
+  children     INTEGER      NOT NULL DEFAULT 0 CHECK (children BETWEEN 0 AND 20),
+  name         VARCHAR(100) NOT NULL,
+  phone        VARCHAR(30)  NOT NULL,
+  email        VARCHAR(150) NOT NULL,
+  comment      TEXT         NOT NULL DEFAULT '',
+  price        INTEGER      NOT NULL,                 -- total, computed by the server
+  currency     VARCHAR(3)   NOT NULL DEFAULT 'KGS',
+  status       VARCHAR(12)  NOT NULL DEFAULT 'pending'
+               CHECK (status IN ('pending', 'confirmed', 'rejected', 'cancelled', 'completed')),
+  admin_note   TEXT         NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bookings_user ON bookings (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bookings_status ON bookings (status, start_date);

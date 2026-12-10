@@ -24,6 +24,7 @@ function load() {
   db.codes = db.codes || [];
   db.favorites = db.favorites || [];
   db.trips = db.trips || [];
+  db.bookings = db.bookings || [];
   return db;
 }
 const nextId = list => list.reduce((m, x) => Math.max(m, x.id), 0) + 1;
@@ -155,5 +156,45 @@ module.exports = {
     db.trips = db.trips.filter(t => !(t.user_id === userId && t.id === Number(id)));
     save(db);
     return db.trips.length < before;
+  },
+
+  // ----- tour bookings -----
+  async createBooking(b) {
+    const db = load();
+    const now = new Date().toISOString();
+    const row = Object.assign({ id: nextId(db.bookings), status: 'pending', admin_note: '', created_at: now, updated_at: now }, b);
+    db.bookings.push(row); save(db);
+    return this.getBooking(row.id);
+  },
+  async getBooking(id) {
+    const db = load();
+    const b = db.bookings.find(x => x.id === Number(id));
+    if (!b) return null;
+    const u = db.users.find(x => x.id === b.user_id);
+    return Object.assign({}, b, { user_email: u ? u.email : null });
+  },
+  async listBookingsByUser(userId) {
+    const db = load();
+    const ids = db.bookings.filter(b => b.user_id === userId).sort((a, b) => b.id - a.id).map(b => b.id);
+    return Promise.all(ids.map(id => this.getBooking(id)));
+  },
+  async listBookings(status) {
+    const db = load();
+    let list = db.bookings.slice();
+    if (status) list = list.filter(b => b.status === status).sort((a, b) => a.start_date.localeCompare(b.start_date) || a.id - b.id);
+    else list.sort((a, b) => b.id - a.id);
+    return Promise.all(list.map(b => this.getBooking(b.id)));
+  },
+  async findActiveBooking(userId, templateId, startDate) {
+    return load().bookings.find(b => b.user_id === userId && b.template_id === templateId && b.start_date === startDate && ['pending', 'confirmed'].includes(b.status)) || null;
+  },
+  async updateBooking(id, fields) {
+    const db = load();
+    const b = db.bookings.find(x => x.id === Number(id));
+    if (!b) return null;
+    ['status', 'admin_note'].forEach(k => { if (k in fields) b[k] = fields[k]; });
+    b.updated_at = new Date().toISOString();
+    save(db);
+    return this.getBooking(id);
   }
 };

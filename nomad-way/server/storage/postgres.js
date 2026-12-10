@@ -2,6 +2,10 @@
 // PostgreSQL storage (used when DATABASE_URL is set).
 const { Pool } = require('pg');
 
+const BOOKING_COLS = `b.id, b.user_id, b.template_id, b.title, b.plan, to_char(b.start_date, 'YYYY-MM-DD') AS start_date,
+  to_char(b.end_date, 'YYYY-MM-DD') AS end_date, b.adults, b.children, b.name, b.phone, b.email, b.comment, b.price, b.currency,
+  b.status, b.admin_note, b.created_at, b.updated_at, u.email AS user_email`;
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.PGSSL === 'true' ? { rejectUnauthorized: false } : false
@@ -206,5 +210,46 @@ module.exports = {
   async deleteTrip(userId, id) {
     const { rowCount } = await pool.query('DELETE FROM user_trips WHERE user_id = $1 AND id = $2', [userId, Number(id) || 0]);
     return rowCount > 0;
+  },
+
+  // ----- tour bookings -----
+  // DATE columns come back as text (YYYY-MM-DD) so time zones never shift the day.
+  async createBooking(b) {
+    const { rows } = await pool.query(
+      `INSERT INTO bookings (user_id, template_id, title, plan, start_date, end_date, adults, children, name, phone, email, comment, price, currency)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+      [b.user_id, b.template_id, b.title, b.plan, b.start_date, b.end_date, b.adults, b.children, b.name, b.phone, b.email, b.comment, b.price, b.currency]
+    );
+    return this.getBooking(rows[0].id);
+  },
+  async getBooking(id) {
+    const { rows } = await pool.query(`SELECT ${BOOKING_COLS} FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.id = $1`, [Number(id) || 0]);
+    return rows[0] || null;
+  },
+  async listBookingsByUser(userId) {
+    const { rows } = await pool.query(`SELECT ${BOOKING_COLS} FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.user_id = $1 ORDER BY b.created_at DESC, b.id DESC`, [userId]);
+    return rows;
+  },
+  async listBookings(status) {
+    const { rows } = status
+      ? await pool.query(`SELECT ${BOOKING_COLS} FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.status = $1 ORDER BY b.start_date ASC, b.id ASC`, [status])
+      : await pool.query(`SELECT ${BOOKING_COLS} FROM bookings b JOIN users u ON u.id = b.user_id ORDER BY b.created_at DESC, b.id DESC`);
+    return rows;
+  },
+  // Active booking of the same route on the same start date by the same user
+  async findActiveBooking(userId, templateId, startDate) {
+    const { rows } = await pool.query(
+      "SELECT id FROM bookings WHERE user_id = $1 AND template_id = $2 AND start_date = $3 AND status IN ('pending', 'confirmed')",
+      [userId, templateId, startDate]
+    );
+    return rows[0] || null;
+  },
+  async updateBooking(id, fields) {
+    const keys = Object.keys(fields).filter(k => ['status', 'admin_note'].includes(k));
+    if (keys.length) {
+      const sets = keys.map((k, i) => `${k} = $${i + 1}`).concat(['updated_at = NOW()']).join(', ');
+      await pool.query(`UPDATE bookings SET ${sets} WHERE id = $${keys.length + 1}`, keys.map(k => fields[k]).concat([Number(id) || 0]));
+    }
+    return this.getBooking(id);
   }
 };

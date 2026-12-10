@@ -15,7 +15,8 @@
     "admin": "Admin",
     "menu": "Menu",
     "account": "Account",
-    "login": "Log in"
+    "login": "Log in",
+    "booking": "Booking"
   },
   "hero": {
     "eyebrow": "Kyrgyzstan · Tien Shan · Silk Road",
@@ -198,8 +199,8 @@
     "start": "Start in",
     "arrive": "Travel to",
     "explore": "Explore",
-    "free": "Free day / rest in",
-    "drive": "≈ {km} km · {h} h drive from {from}",
+    "free": "Free day in",
+    "drive": "From {from} · ≈ {km} km · {h} h drive",
     "freeText": "Relax, wander at your own pace or add an optional activity.",
     "saveRoute": "Save route",
     "routeSaved": "Route saved!",
@@ -210,7 +211,19 @@
     "open": "Open",
     "based": "Based on template",
     "seasonNote": "Only places that are accessible in {season} are included.",
-    "shareTg": "Send to Telegram"
+    "shareTg": "Send to Telegram",
+    "daytrip": "Day trip to",
+    "transit": "On the road to",
+    "return": "Return to",
+    "driveContinued": "Journey continues · ≈ {km} km · {h} h",
+    "daytripDrive": "From {from} and back · ≈ {km} km · {h} h drive",
+    "via": "On the way: {places}",
+    "back": "In the evening — drive to {to}: ≈ {km} km · {h} h",
+    "transitText": "Long transfer — overnight stop on the way.",
+    "returnText": "Drive back to Bishkek and fly home.",
+    "departText": "Last day in Bishkek: a walk, souvenirs and departure.",
+    "daytripText": "You come back to the same hotel in the evening.",
+    "book": "Book this tour"
   },
   "favorites": {
     "title": "Favorites",
@@ -452,14 +465,27 @@
     "resetDemo": "Reset demo data",
     "from": "From",
     "date": "Date",
-    "credits": "Photo authors (one per line, same order as the photos)"
+    "credits": "Photo authors (one per line, same order as the photos)",
+    "bookings": "Bookings",
+    "bookingsCount": "New requests",
+    "allStatuses": "All statuses",
+    "client": "Client",
+    "trip": "Tour",
+    "people": "Travellers",
+    "price": "Price",
+    "status": "Status",
+    "adminNote": "Note for the client",
+    "noBookings": "No requests.",
+    "apply": "Save"
   },
   "footer": {
     "text": "A bilingual travel guide to Kyrgyzstan's mountains, lakes and nomad culture.",
     "explore": "Explore",
     "info": "Information",
     "rights": "All rights reserved.",
-    "photos": "Photos: Wikimedia Commons contributors (CC licenses)."
+    "photos": "Photos: Wikimedia Commons contributors (CC licenses).",
+    "privacy": "Privacy",
+    "terms": "Terms"
   },
   "common": {
     "loading": "Loading…",
@@ -547,5 +573,70 @@
     "logout": "Log out",
     "syncHint": "Log in to keep favorites and routes in your account and see them on any device.",
     "tripDeleted": "Route deleted"
+  },
+  "booking": {
+    "title": "Book your tour",
+    "text": "Choose dates and travellers — the price is calculated instantly. Our manager will confirm the request and contact you.",
+    "noPlan": "First build a route in the Trip Planner — then you can book it.",
+    "toPlanner": "Open the planner",
+    "loginFirst": "Log in or sign up to book a tour — so you can follow the status of your request.",
+    "route": "Your route",
+    "dates": "Travel dates",
+    "startDate": "Start date",
+    "endDate": "End",
+    "seasonHint": "This route was built for {season} ({months}).",
+    "months": {
+      "spring": "March–May",
+      "summer": "June–August",
+      "autumn": "September–November",
+      "winter": "December–February"
+    },
+    "people": "Travellers",
+    "adults": "Adults",
+    "children": "Children under 12",
+    "contacts": "Contacts",
+    "phone": "Phone",
+    "comment": "Wishes (optional)",
+    "commentPh": "Meals, airport transfer, accommodation level…",
+    "submit": "Send request",
+    "price": "Price",
+    "priceStay": "Accommodation, meals, guide",
+    "priceTransport": "Transport",
+    "priceTotal": "Total",
+    "priceNote": "Estimated price. The manager will confirm the final one.",
+    "perDay": "{rate} × {n} days",
+    "kmLine": "{km} km × {rate} KGS × {v} vehicle(s)",
+    "nightsDays": "{days} days / {nights} nights",
+    "rebuild": "Rebuild the route for {season}",
+    "rebuilt": "The route was rebuilt for your dates",
+    "sent": "Request #{id} sent! We will contact you.",
+    "chooseDate": "Choose a start date",
+    "errors": {
+      "DATE_TOO_SOON": "The earliest start date is {earliest}: we need at least 3 days to prepare.",
+      "DATE_TOO_FAR": "We accept bookings up to one year ahead.",
+      "INVALID_DATE": "Enter a valid date.",
+      "SEASON_MISMATCH": "This route was built for {routeSeason}, but the chosen date is in {dateSeason}. Some places are closed then.",
+      "INVALID_PEOPLE": "At least one adult is needed (up to 20 people).",
+      "TOO_MANY_PEOPLE": "At most 20 travellers per request.",
+      "INVALID_PHONE": "Enter a phone number, e.g. +996 555 123 456.",
+      "DUPLICATE_BOOKING": "You already have a request for this route on this date.",
+      "LIMIT": "Too many active requests — please wait for an answer on the current ones.",
+      "TOO_LATE": "Online cancellation is possible until 2 days before the start. Please contact us.",
+      "FINAL_STATUS": "This request can no longer be changed."
+    },
+    "status": {
+      "pending": "Awaiting confirmation",
+      "confirmed": "Confirmed",
+      "rejected": "Declined",
+      "cancelled": "Cancelled",
+      "completed": "Completed"
+    },
+    "my": "My bookings",
+    "none": "No bookings yet. Build a route and press “Book this tour”.",
+    "cancel": "Cancel booking",
+    "confirmCancel": "Cancel this booking?",
+    "cancelled": "Booking cancelled",
+    "note": "Manager’s reply",
+    "number": "Request #{id}"
   }
 }
