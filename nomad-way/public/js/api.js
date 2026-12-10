@@ -33,9 +33,22 @@
 
     init: function () {
       if (root.__STATIC__) { API.mode = 'local'; return Promise.resolve('local'); }
-      return fetchJSON('/api/health', {}, 1500)
-        .then(function (r) { API.mode = r && r.ok ? 'server' : 'local'; return API.mode; })
-        .catch(function () { API.mode = 'local'; return 'local'; });
+      // Opened as a file (no server at all) → demo mode right away.
+      if (!/^https?:$/.test(location.protocol)) { API.mode = 'local'; return Promise.resolve('local'); }
+      // The page itself came from our server, so the API is there — it may just be slow (free hosting wakes up,
+      // the database answers late). Wait up to ~20 s with retries instead of falling back to demo mode after 1.5 s.
+      var waits = [5000, 7000, 8000];
+      function attempt(i) {
+        return fetchJSON('/api/health', { cache: 'no-store' }, waits[i])
+          .then(function (r) { if (!r || !r.ok) throw new Error('not ok'); API.mode = 'server'; return 'server'; })
+          .catch(function (err) {
+            // A 404 means this is plain static hosting without the Node.js server: demo mode.
+            if (err && err.status === 404) { API.mode = 'local'; return 'local'; }
+            if (i + 1 < waits.length) return new Promise(function (res) { setTimeout(res, 800); }).then(function () { return attempt(i + 1); });
+            API.mode = 'local'; return 'local';
+          });
+      }
+      return attempt(0);
     },
 
     i18n: function (lang) {
