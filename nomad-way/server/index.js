@@ -31,7 +31,9 @@ app.use('/api/me', require('./routes/me'));
 app.use('/api/bookings', require('./routes/bookings').publicRouter);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
-app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: '1h' }));
+// max-age=0 + ETag: the browser re-checks every file (a cheap 304 when unchanged), so after a deploy
+// it never mixes a new app.js with an old cached translation file.
+app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: 0, etag: true }));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
 // Error handler
